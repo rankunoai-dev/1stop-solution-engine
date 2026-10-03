@@ -94,6 +94,10 @@ def run_migrations_online() -> None:
         # functions (e.g. gen_random_uuid) are reachable without qualification.
         connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {_ONESTOP_SCHEMA}"))
         connection.execute(text(f"SET search_path TO {_ONESTOP_SCHEMA}, public"))
+        # Commit the schema setup before Alembic starts its own transaction.
+        # Without this, SQLAlchemy 2.0 autobegin wraps everything in an outer
+        # transaction that is never committed, silently rolling back all DDL.
+        connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

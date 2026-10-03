@@ -26,14 +26,21 @@ response so stack traces never leak to clients.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+# psycopg async requires SelectorEventLoop; Windows defaults to ProactorEventLoop.
+# Set this at import time so uvicorn reload subprocesses also get the right policy.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.core.config import Environment
@@ -125,7 +132,17 @@ def create_app() -> FastAPI:
     # -- SPA (last; must come after all API routes to avoid intercepting them) -
     static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "web", "dist")
     if os.path.isdir(static_dir):
-        application.mount("/", StaticFiles(directory=static_dir, html=True), name="spa")
+        index_html = os.path.join(static_dir, "index.html")
+
+        # Static assets must be mounted BEFORE the catch-all route so that
+        # /assets/... requests get the correct MIME type, not index.html.
+        application.mount(
+            "/assets", StaticFiles(directory=os.path.join(static_dir, "assets")), name="assets"
+        )
+
+        @application.get("/{full_path:path}", include_in_schema=False)
+        async def _spa_fallback(full_path: str) -> FileResponse:
+            return FileResponse(index_html)
 
     return application
 

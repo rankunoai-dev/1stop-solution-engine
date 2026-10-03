@@ -140,7 +140,9 @@ def upgrade() -> None:
             id                  uuid           PRIMARY KEY DEFAULT gen_random_uuid(),
             created_at          timestamptz    NOT NULL DEFAULT now(),
             day                 date           NOT NULL
-                                    GENERATED ALWAYS AS (created_at::date) STORED,
+                                    GENERATED ALWAYS AS (
+                                        (created_at AT TIME ZONE 'UTC')::date
+                                    ) STORED,
             purpose             text           NOT NULL
                                     CHECK (purpose IN (
                                         'answer', 'card_draft', 'faq_extract',
