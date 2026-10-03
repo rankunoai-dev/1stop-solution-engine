@@ -26,6 +26,7 @@ from sqlalchemy.dialects import postgresql
 
 __all__ = [
     "metadata",
+    # R0 platform tables
     "t_spaces",
     "t_users",
     "t_login_codes",
@@ -37,6 +38,21 @@ __all__ = [
     "t_email_deliveries",
     "t_audit_log",
     "t_settings_kv",
+    # R1 knowledge tables
+    "t_tools",
+    "t_sources",
+    "t_documents",
+    "t_document_versions",
+    "t_chunks",
+    "t_tool_cards",
+    "t_handover_answers",
+    "t_quarantine_items",
+    "t_registry_snapshots",
+    "t_conversations",
+    "t_messages",
+    "t_citations",
+    "t_feedback",
+    "t_answer_cache",
 ]
 
 # All platform tables live in the ``onestop`` schema.
@@ -340,4 +356,510 @@ t_settings_kv = sa.Table(
         nullable=False,
         server_default=sa.text("now()"),
     ),
+)
+
+# ===========================================================================
+# R1 Knowledge tables (migration 0003)
+# ===========================================================================
+
+# ---------------------------------------------------------------------------
+# Tools — one row per registered tool / skill / utility
+# ---------------------------------------------------------------------------
+
+t_tools = sa.Table(
+    "tools",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("space_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("slug", sa.Text(), nullable=False),
+    sa.Column("name", sa.Text(), nullable=False),
+    sa.Column("summary", sa.Text()),
+    sa.Column("status", sa.Text(), nullable=False, server_default=sa.text("'active'")),
+    sa.Column(
+        "is_stable",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column("author_name", sa.Text()),
+    sa.Column("author_email", sa.Text()),
+    sa.Column("maintainer_email", sa.Text()),
+    sa.Column("registry_row_key", sa.Text()),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+    sa.Column(
+        "updated_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Sources — pointers to GitHub repos, Drive files, and the registry
+# ---------------------------------------------------------------------------
+
+t_sources = sa.Table(
+    "sources",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("space_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("tool_id", postgresql.UUID(as_uuid=True)),
+    sa.Column("kind", sa.Text(), nullable=False),
+    sa.Column(
+        "locator",
+        postgresql.JSONB(),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column("onestop_yaml", postgresql.JSONB()),
+    sa.Column("last_revision", sa.Text()),
+    sa.Column("last_synced_at", sa.DateTime(timezone=True)),
+    sa.Column("status", sa.Text(), nullable=False, server_default=sa.text("'active'")),
+    sa.Column("status_detail", sa.Text()),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+    sa.Column(
+        "updated_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Documents — one row per file tracked across revisions
+# ---------------------------------------------------------------------------
+
+t_documents = sa.Table(
+    "documents",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("space_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("tool_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("source_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("path", sa.Text(), nullable=False),
+    sa.Column("title", sa.Text()),
+    sa.Column("doc_type", sa.Text(), nullable=False),
+    sa.Column("adr_status", sa.Text()),
+    sa.Column(
+        "authoritative",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column(
+        "restricted",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column("doc_date", sa.Date()),
+    # current_version_id is a DEFERRABLE FK to document_versions.id set by DDL
+    sa.Column("current_version_id", postgresql.UUID(as_uuid=True)),
+    sa.Column(
+        "is_deleted",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+    sa.Column(
+        "updated_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Document versions — one row per fetched revision
+# ---------------------------------------------------------------------------
+
+t_document_versions = sa.Table(
+    "document_versions",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("document_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("revision", sa.Text(), nullable=False),
+    sa.Column("content_hash", sa.Text(), nullable=False),
+    sa.Column("raw_content", sa.Text(), nullable=False),
+    sa.Column("byte_size", sa.Integer(), nullable=False),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Chunks — text segments with vector + FTS + trigram support
+# ---------------------------------------------------------------------------
+
+t_chunks = sa.Table(
+    "chunks",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("space_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("tool_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("document_version_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("ordinal", sa.Integer(), nullable=False),
+    sa.Column(
+        "heading_path",
+        postgresql.ARRAY(sa.Text()),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column("text", sa.Text(), nullable=False),
+    sa.Column("token_count", sa.Integer(), nullable=False),
+    sa.Column("doc_type", sa.Text(), nullable=False),
+    sa.Column("doc_date", sa.Date()),
+    sa.Column(
+        "authoritative",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column(
+        "restricted",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column(
+        "is_active",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("true"),
+    ),
+    # fts is GENERATED ALWAYS AS (to_tsvector('english', text)) STORED in Postgres;
+    # declared as a plain column here so Python can read it.
+    sa.Column("fts", sa.Text()),
+    # embedding is vector(384) in Postgres; Text placeholder here.
+    # Use raw SQL for vector operations; pgvector has no SQLAlchemy type in base.
+    sa.Column("embedding", sa.Text()),
+    sa.Column("embedding_model", sa.Text()),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Tool cards — drafted and approved summaries for each tool
+# ---------------------------------------------------------------------------
+
+t_tool_cards = sa.Table(
+    "tool_cards",
+    metadata,
+    sa.Column(
+        "tool_id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+    ),
+    sa.Column("state", sa.Text(), nullable=False, server_default=sa.text("'draft'")),
+    sa.Column(
+        "card",
+        postgresql.JSONB(),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column(
+        "evidence",
+        postgresql.JSONB(),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column("drafted_model", sa.Text()),
+    sa.Column("drafted_at", sa.DateTime(timezone=True)),
+    sa.Column("approved_by", postgresql.UUID(as_uuid=True)),
+    sa.Column("approved_at", sa.DateTime(timezone=True)),
+    sa.Column("version", sa.Integer(), nullable=False, server_default=sa.text("1")),
+    sa.Column(
+        "updated_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Handover answers — structured answers from the tool handover form
+# ---------------------------------------------------------------------------
+
+t_handover_answers = sa.Table(
+    "handover_answers",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("tool_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("question_key", sa.Text(), nullable=False),
+    sa.Column("answer", sa.Text(), nullable=False),
+    sa.Column("answered_by", postgresql.UUID(as_uuid=True)),
+    sa.Column(
+        "answered_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Quarantine items — files blocked by the secret gate (R1.4)
+# ---------------------------------------------------------------------------
+
+t_quarantine_items = sa.Table(
+    "quarantine_items",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("space_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("source_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("path", sa.Text(), nullable=False),
+    sa.Column("rule", sa.Text(), nullable=False),
+    sa.Column("line_number", sa.Integer()),
+    sa.Column("resolved_at", sa.DateTime(timezone=True)),
+    sa.Column("resolved_by", postgresql.UUID(as_uuid=True)),
+    sa.Column("resolution_note", sa.Text()),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Registry snapshots — Drive spreadsheet read history (R1.2)
+# ---------------------------------------------------------------------------
+
+t_registry_snapshots = sa.Table(
+    "registry_snapshots",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("source_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("row_count", sa.Integer(), nullable=False),
+    sa.Column(
+        "issues",
+        postgresql.JSONB(),
+        nullable=False,
+        server_default=sa.text("'[]'"),
+    ),
+    sa.Column(
+        "snapshot_data",
+        postgresql.JSONB(),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column(
+        "taken_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Conversations — one per chat session
+# ---------------------------------------------------------------------------
+
+t_conversations = sa.Table(
+    "conversations",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("space_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("channel", sa.Text(), nullable=False, server_default=sa.text("'web'")),
+    sa.Column("host_tool_id", postgresql.UUID(as_uuid=True)),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+    sa.Column(
+        "last_message_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Messages — individual turns within a conversation
+# ---------------------------------------------------------------------------
+
+t_messages = sa.Table(
+    "messages",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("conversation_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("role", sa.Text(), nullable=False),
+    sa.Column("content", sa.Text()),
+    sa.Column(
+        "abstained",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column(
+        "cache_hit",
+        sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column("input_tokens", sa.Integer()),
+    sa.Column("output_tokens", sa.Integer()),
+    sa.Column("cost_usd", sa.Numeric(precision=10, scale=8)),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Citations — chunks cited in an assistant message
+# ---------------------------------------------------------------------------
+
+t_citations = sa.Table(
+    "citations",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("message_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("chunk_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("citation_index", sa.Integer(), nullable=False),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Feedback — thumbs up/down on assistant messages
+# ---------------------------------------------------------------------------
+
+t_feedback = sa.Table(
+    "feedback",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("message_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("rating", sa.SmallInteger(), nullable=False),
+    sa.Column("reason", sa.Text()),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Answer cache — keyed by (space, question embedding hash)
+# ---------------------------------------------------------------------------
+
+t_answer_cache = sa.Table(
+    "answer_cache",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("space_id", postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column("cache_key", sa.Text(), nullable=False),
+    sa.Column("answer", sa.Text(), nullable=False),
+    sa.Column(
+        "chunk_ids",
+        postgresql.ARRAY(postgresql.UUID(as_uuid=True)),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+    sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("invalidated_at", sa.DateTime(timezone=True)),
 )

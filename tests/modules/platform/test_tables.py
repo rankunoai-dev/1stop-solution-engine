@@ -30,8 +30,9 @@ class TestMetadata:
     def test_schema_is_onestop(self):
         assert metadata.schema == "onestop"
 
-    def test_all_eleven_tables_registered(self):
+    def test_all_tables_registered(self) -> None:
         expected = {
+            # R0 platform tables (0001)
             "spaces",
             "users",
             "login_codes",
@@ -43,6 +44,21 @@ class TestMetadata:
             "email_deliveries",
             "audit_log",
             "settings_kv",
+            # R1 knowledge tables (0003)
+            "tools",
+            "sources",
+            "documents",
+            "document_versions",
+            "chunks",
+            "tool_cards",
+            "handover_answers",
+            "quarantine_items",
+            "registry_snapshots",
+            "conversations",
+            "messages",
+            "citations",
+            "feedback",
+            "answer_cache",
         }
         # metadata.tables keys are "schema.table_name"
         names = {t.split(".", 1)[-1] for t in metadata.tables}
