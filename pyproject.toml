@@ -28,6 +28,8 @@ dependencies = [
     # R0.11 – CLI and ASGI server
     "click>=8.1",
     "uvicorn[standard]>=0.29",
+    # R1.5 – 1stop.yaml config parser and Markdown front-matter extraction
+    "pyyaml>=6.0",
 ]
 
 [project.scripts]
@@ -47,6 +49,8 @@ dev = [
     "python-multipart>=0.0.9",
     # R0.10 – HTTP mock for OllamaAdapter tests
     "respx>=0.20",
+    # R1.5 – mypy type stubs for pyyaml
+    "types-PyYAML>=6.0",
 ]
 
 [tool.hatch.build.targets.wheel]

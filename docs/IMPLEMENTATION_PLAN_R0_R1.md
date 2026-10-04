@@ -164,9 +164,10 @@
 **Goal:** real tool docs ingested safely, searchable with hybrid search, answered with citations in the web app; tool cards drafted and approved; handover FAQs captured.
 **Spend:** ≤ $5 (card drafting for the first tools + a judged eval run), within the caps.
 
-### R1.1 Migration 0002: knowledge tables
-`migrations/versions/0002_knowledge.py` creates `tools`, `sources`, `documents`, `document_versions`, `chunks` (HNSW + GIN + trigram indexes; generated `fts`), `tool_cards`, `handover_answers`, `quarantine_items`, `registry_snapshots`, `conversations`, `messages`, `citations`, `feedback`, `answer_cache`. `tables.py` updated.
-**Tests:** migration round-trip; a generated `fts` column populates; vector index used (`EXPLAIN` check in an integration test).
+### R1.1 Migration 0003: knowledge tables ✅
+`migrations/versions/0003_knowledge.py` creates `tools`, `sources`, `documents`, `document_versions`, `chunks` (HNSW + GIN + trigram indexes; generated `fts`), `tool_cards`, `handover_answers`, `quarantine_items`, `registry_snapshots`, `conversations`, `messages`, `citations`, `feedback`, `answer_cache`. `tables.py` updated with all 14 SQLAlchemy Core `Table` objects.
+**Note:** Originally planned as 0002, but R0.9 already used that slot for `session_link`; correctly filed as 0003.
+**Tests:** migration round-trip (upgrade → downgrade → upgrade, 25 tables expected); FTS generated column populates on insert; HNSW index confirmed by inspecting `indexdef`; unique constraint tests for slug, source+path, feedback, cache key. verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 85.45% ✅
 
 ### R1.2 Google Drive registry (S-01, S-02)
 | File | Content |
