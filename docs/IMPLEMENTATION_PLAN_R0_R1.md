@@ -192,12 +192,14 @@
 | Tests | Planted fake AWS key, private key, `.env` → quarantined, never chunked; scanner missing → whole sync aborts; finding values never appear in DB, logs or email |
 | Spike report | `S-03.md`: run over the real repos; hits by repo; false-positive notes; runtime |
 
-### R1.5 Document typing and `1stop.yaml`
+### R1.5 Document typing and `1stop.yaml` ✅
 | File | Content |
 | :-- | :-- |
-| `src/modules/ingestion/onestop_yaml.py` | Parse/validate `OneStopYaml`; glob matching for include/exclude/authoritative/restricted |
-| `src/modules/ingestion/doc_types.py` | Path/content rules → `DocType`; ADR status parser; title and `doc_date` extraction (front-matter, `Date:` lines, else commit date) |
-| Tests | Table-driven: prompt-engine ADR samples (Accepted / Superseded / Amends), loc-intel status-note names, `CLAUDE.md`, OpenAPI |
+| `src/modules/ingestion/onestop_yaml.py` | `OneStopYaml` (StrictModel): include/exclude/authoritative/restricted glob lists; `should_index()`, `is_authoritative()`, `is_restricted()`; recursive `_seg_match` for correct `**` handling on Python 3.11 |
+| `src/modules/ingestion/doc_types.py` | `DocType` and `AdrStatus` StrEnums matching DB CHECK constraints; `classify(path)` — 9 priority-ordered heuristics; `adr_status(content)` — regex `Status:` scan; `extract_title()` — front-matter > first `# H1` > None; `extract_date()` — front-matter > `Date:` line > filename prefix > None |
+| Tests | 50 unit tests: table-driven `classify` (32 cases), `adr_status` (8 cases), `extract_title` (6), `extract_date` (10); `OneStopYaml` parsing, validation, glob matching |
+**pyproject.toml:** added `pyyaml>=6.0` (runtime) and `types-PyYAML>=6.0` (dev).
+verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 383 passed, 86.58% ✅
 
 ### R1.6 Chunker
 | File | Content |
