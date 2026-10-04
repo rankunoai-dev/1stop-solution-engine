@@ -30,6 +30,8 @@ dependencies = [
     "uvicorn[standard]>=0.29",
     # R1.5 – 1stop.yaml config parser and Markdown front-matter extraction
     "pyyaml>=6.0",
+    # R1.7 – local embedding model (BAAI/bge-small-en-v1.5, 384 dims, CPU)
+    "fastembed>=0.3,<1.0",
 ]
 
 [project.scripts]
@@ -108,6 +110,13 @@ mypy_path = "."
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+# fastembed ships no py.typed marker in all released versions; suppress the
+# "missing library stubs" error.  The adapter wraps it behind the Embedder
+# Protocol so callers never depend on fastembed types directly.
+module = "fastembed.*"
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
 # Inward-only dependency rule (Step 2 standard): modules -> integrations -> core.

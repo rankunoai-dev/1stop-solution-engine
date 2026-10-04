@@ -14,10 +14,16 @@ RUN addgroup --system onestop && adduser --system --ingroup onestop onestop
 
 WORKDIR /app
 
-# Install Python deps first (better layer caching)
+# Store the fastembed model cache inside /app so the chown below covers it.
+ENV FASTEMBED_CACHE_PATH=/app/.cache/fastembed
+
+# Install Python deps first (better layer caching), then pre-download the
+# embedding model so the first production request incurs only a disk-read,
+# not a network download.
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir --upgrade pip \
- && pip install --no-cache-dir .
+ && pip install --no-cache-dir . \
+ && python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')"
 
 # Copy application source
 COPY src/ ./src/
