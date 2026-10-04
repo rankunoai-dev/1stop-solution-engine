@@ -84,6 +84,9 @@ ignore = ["D203", "D213", "ANN401"]
 # FastAPI dependency injection uses Depends() as a default argument value,
 # which is the intended pattern; B008 is suppressed for the API module.
 "src/modules/api/**" = ["B008"]
+# Scripts are developer tooling (evaluation runners, bootstrap helpers);
+# print() and relaxed annotations are expected.
+"scripts/**" = ["T20", "ANN", "D"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
