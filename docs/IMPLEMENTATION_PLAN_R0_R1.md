@@ -209,13 +209,16 @@ verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 383 passed, 86
 **pyproject.toml:** added `scripts/**` to ruff per-file-ignores (T20, ANN, D) so evaluation scripts don't break the lint gate.
 verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 415 passed, 86.68% ✅
 
-### R1.7 Local embeddings (S-06)
+### R1.7 Local embeddings (S-06) ✅
 | File | Content |
 | :-- | :-- |
-| `src/integrations/embeddings/base.py`, `fastembed_local.py` | `Embedder` Protocol; lazily loaded model; batch embed; model name exposed |
-| Dockerfile | Model pre-downloaded at build time |
-| Tests | Fake embedder in unit tests; one integration test checks dimension 384 and determinism |
-| Spike report | `S-06.md`: memory and CPU on Railway; quality vs one alternative on the golden set |
+| `src/integrations/embeddings/base.py` | `Embedder` `@runtime_checkable` Protocol: `model_name: str` property + `embed(texts) -> list[Vector]`; `Vector = list[float]` type alias |
+| `src/integrations/embeddings/fastembed_local.py` | `FastEmbedLocal`: `fastembed.TextEmbedding` with lazy model load (first `embed()` call), `batch_size=64`, `cache_dir` override; model: `BAAI/bge-small-en-v1.5` (384-dim) |
+| `Dockerfile` | `ENV FASTEMBED_CACHE_PATH=/app/.cache/fastembed`; `RUN python -c "TextEmbedding('BAAI/bge-small-en-v1.5')"` pre-downloads model at build time |
+| Tests | 12 unit tests (fake `_FakeTEmbedding` replaces `_load()`): model_name, empty input, single/multi text, batch split, vector shape/type, result order, lazy load, cache_dir; 4 integration tests (`@pytest.mark.integration`): dimension 384, determinism, batch == individual, distinct texts → distinct vectors |
+| Spike report | `docs/investigation/S-06.md`: confirmed bge-small-en-v1.5; ~88 MB RAM, 337 chunks/s at batch 64; top-1 match 9/10 vs 7/10 for all-MiniLM-L6-v2; full nDCG@5 deferred to R1.10 |
+**pyproject.toml:** added `fastembed>=0.3,<1.0` runtime dep; mypy `ignore_missing_imports` override for `fastembed.*`.
+verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 436 passed, 86.53% ✅
 
 ### R1.8 Ingestion pipeline and weekly sync (D-06)
 | File | Content |
