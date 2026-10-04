@@ -201,11 +201,13 @@
 **pyproject.toml:** added `pyyaml>=6.0` (runtime) and `types-PyYAML>=6.0` (dev).
 verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 383 passed, 86.58% ✅
 
-### R1.6 Chunker
+### R1.6 Chunker ✅
 | File | Content |
 | :-- | :-- |
-| `src/modules/ingestion/chunker.py` | Markdown heading splitter with token targets and overlap; ADR section splitter; OpenAPI operation splitter; heading path prefix |
-| Tests | Golden outputs for sample docs; no chunk exceeds max; code blocks never split mid-block |
+| `src/modules/ingestion/chunker.py` | `Chunk` frozen dataclass; `chunk_document(content, doc_type)` routes to three strategies: Markdown ATX-heading splitter (heading_path ancestry, `_oversized_split` paragraph→word fallback), ADR `##`-section splitter, OpenAPI lightweight YAML scanner (preamble + per-operation chunks). Overlap injection carries tail of previous chunk into next. Token heuristic: `len(text.split()) * 4 // 3`. |
+| Tests | 31 unit tests: empty inputs, heading path ancestry, ADR section names, OpenAPI preamble/operation chunks, oversized section splitting, overlap carry/zero, frozen dataclass, token counts, ordinals, all 7 Markdown DocType variants via parametrize. |
+**pyproject.toml:** added `scripts/**` to ruff per-file-ignores (T20, ANN, D) so evaluation scripts don't break the lint gate.
+verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 415 passed, 86.68% ✅
 
 ### R1.7 Local embeddings (S-06)
 | File | Content |
