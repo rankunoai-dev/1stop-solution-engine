@@ -1,0 +1,105 @@
+"""Admin sync-trigger routes (R1.8).
+
+Endpoints
+---------
+GET  /api/v1/admin/sync
+    List all sources with their last-synced status.
+
+POST /api/v1/admin/sync
+    Enqueue a sync job for every active source.
+
+POST /api/v1/admin/sync/{source_id}
+    Enqueue a sync job for one specific source.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
+from src.modules.ingestion.sync import enqueue_sync_source
+from src.modules.platform.auth import UserRow
+from src.modules.platform.tables import t_sources
+
+__all__ = ["router_admin_sync"]
+
+router_admin_sync = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+
+class SourceStatus(BaseModel):
+    """Single-source status item returned by GET /admin/sync."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    kind: str
+    status: str
+    last_revision: str | None
+    last_synced_at: str | None
+
+
+class SyncEnqueuedResponse(BaseModel):
+    """Response for enqueue endpoints."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enqueued: int
+    job_ids: list[uuid.UUID]
+
+
+@router_admin_sync.get("/sync", response_model=list[SourceStatus])
+async def list_sync_status(
+    admin: UserRow = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> list[dict[str, Any]]:
+    """Return all sources with their last-sync timestamps."""
+    _ = admin
+    result = await conn.execute(
+        sa.select(
+            t_sources.c.id,
+            t_sources.c.kind,
+            t_sources.c.status,
+            t_sources.c.last_revision,
+            t_sources.c.last_synced_at,
+        ).order_by(t_sources.c.created_at)
+    )
+    return [dict(row._mapping) for row in result]
+
+
+@router_admin_sync.post(
+    "/sync",
+    response_model=SyncEnqueuedResponse,
+    dependencies=[Depends(verify_csrf)],
+)
+async def trigger_sync_all(
+    admin: UserRow = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> dict[str, Any]:
+    """Enqueue sync jobs for every active source."""
+    _ = admin
+    result = await conn.execute(sa.select(t_sources.c.id).where(t_sources.c.status == "active"))
+    source_ids = [row._mapping["id"] for row in result]
+    job_ids = [await enqueue_sync_source(conn, sid) for sid in source_ids]
+    return {"enqueued": len(job_ids), "job_ids": job_ids}
+
+
+@router_admin_sync.post(
+    "/sync/{source_id}",
+    response_model=SyncEnqueuedResponse,
+    dependencies=[Depends(verify_csrf)],
+)
+async def trigger_sync_one(
+    source_id: uuid.UUID,
+    admin: UserRow = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> dict[str, Any]:
+    """Enqueue a sync job for a single source."""
+    _ = admin
+    job_id = await enqueue_sync_source(conn, source_id)
+    return {"enqueued": 1, "job_ids": [job_id]}
