@@ -220,13 +220,15 @@ verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 415 passed, 86
 **pyproject.toml:** added `fastembed>=0.3,<1.0` runtime dep; mypy `ignore_missing_imports` override for `fastembed.*`.
 verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 436 passed, 86.53% ✅
 
-### R1.8 Ingestion pipeline and weekly sync (D-06)
+### R1.8 Ingestion pipeline and admin sync routes ✅
 | File | Content |
 | :-- | :-- |
-| `src/modules/ingestion/pipeline.py` | `sync_source(source_id)` implementing ARCHITECTURE §6.1 steps 1–10, transactional version swap |
-| `src/modules/ingestion/sync.py` | `sync_registry` job; `weekly_sync` schedule (Sunday 02:00 IST); admin `sync now` (all or one source) |
-| `src/modules/api/routes_admin_sync.py` + web page | Trigger + last-sync status per tool |
-| Tests | Unchanged commit → zero work; changed file → new version, old chunks inactive atomically; deleted file → inactive; quarantined file skipped; rerun is idempotent |
+| `src/modules/ingestion/pipeline.py` | `ContentProvider` + `SecretScanner` `@runtime_checkable` Protocols; `NullScanner`; `SyncResult`, `FileClassification`, `ScanHit` dataclasses; pure helpers (`_content_hash`, `_select_indexable`, `_partition_by_scan`, `classify_file_meta`); async DB helpers (`_load_source`, `_load_existing_docs`, `_upsert_document` ON CONFLICT, `_insert_version`, `_insert_chunks`, `_retire_chunks`, `_record_quarantine`, `_mark_deleted_docs`, `_update_source_revision`); `sync_source` entry point — ARCHITECTURE §6.1 steps 1–10, transactional per-file version swap |
+| `src/modules/ingestion/sync.py` | `SYNC_SOURCE_KIND = "ingestion.sync_source"`; `enqueue_sync_source` (idempotent); `_handle_sync_source` (raises `NotImplementedError` for source kinds until R1.3/R1.4 adapters are wired); `register_handlers` |
+| `src/modules/api/routes_admin_sync.py` | `GET /api/v1/admin/sync` (list sources + last-sync timestamps); `POST /api/v1/admin/sync` (enqueue all active); `POST /api/v1/admin/sync/{source_id}` (enqueue one); admin + CSRF-guarded |
+| Tests | 40+ unit tests (pure helpers + 5 mocked `sync_source` paths); 7 integration tests (unchanged skip, new file creates doc+version+chunks, unchanged file skipped, changed file retires old chunks, deleted file marked `is_deleted`, quarantined file excluded, idempotent rerun); 12 sync unit tests |
+**Note:** `weekly_sync` schedule and web page deferred to later slice; API trigger is in place.
+verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 485 passed, 85% (84.89%) ✅
 
 ### R1.9 Hybrid retrieval (S-05)
 | File | Content |
