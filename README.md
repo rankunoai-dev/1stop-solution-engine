@@ -40,6 +40,7 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | React + Vite + TypeScript SPA (`web/`): Login (OTP two-step flow), Chat (SSE streaming token-by-token), Admin (Users table with create/deactivate/role-change, Spend with SVG bar chart and kill-switch toggle, Jobs with polling and retry); Vitest tests for SSE parser, auth flow and SSE hook; `npm run build` produces `dist/` | R0.12 |
 | `Dockerfile` (multi-stage Node→Python build), `railway.json` (deploy to Railway with migration-on-start), `docs/DEPLOY.md` (setup guide); FastAPI serves the SPA from `web/dist/` | R0.13 |
 | Transactional ingestion pipeline (`sync_source`): `ContentProvider` and `SecretScanner` Protocols; SHA-256 content hashing for idempotency; per-file version swap (new chunks active before old ones are retired); quarantine on secret hits; admin sync-trigger API (`GET/POST /api/v1/admin/sync`, `POST /api/v1/admin/sync/{source_id}`); job handler registered as `ingestion.sync_source`; 485 tests, 85% coverage | R1.8 |
+| Hybrid retrieval engine: three-branch RRF SQL (pgvector cosine `<=>` + `websearch_to_tsquery` FTS + `pg_trgm` tool-name similarity); access filter in every CTE (space_id, restricted, tool_id); multiplicative post-retrieval ranker (scope boost × authoritative boost × type/status penalties × recency decay); per-document cap; `hybrid_search` + `rank_chunks`; 540 tests, 86% coverage | R1.9 |
 
 Nothing user-facing runs yet. This section lists only what works (SDLC Step 8).
 

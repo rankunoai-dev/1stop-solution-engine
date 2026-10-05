@@ -230,12 +230,14 @@ verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 436 passed, 86
 **Note:** `weekly_sync` schedule and web page deferred to later slice; API trigger is in place.
 verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 485 passed, 85% (84.89%) ✅
 
-### R1.9 Hybrid retrieval (S-05)
+### R1.9 Hybrid retrieval (S-05) ✅
 | File | Content |
 | :-- | :-- |
-| `src/modules/retrieval/hybrid.py` | The SQL in ARCHITECTURE §7.2, parameterised; access filters in every branch |
-| `src/modules/retrieval/ranking.py` | Scope/authority/type/supersession/recency weighting (§7.3); per-document cap |
-| Tests | Fixture corpus: exact-name queries hit by trigram; paraphrases hit by vector; a restricted chunk is never returned to staff; scope boost works |
+| `src/modules/retrieval/__init__.py` | Package marker |
+| `src/modules/retrieval/hybrid.py` | `RetrievalParams` + `ChunkMatch` frozen dataclasses; three-CTE RRF hybrid SQL (vec + kw + name) with access filters in every branch; `hybrid_search(conn, params)` async function |
+| `src/modules/retrieval/ranking.py` | `RankingWeights` + `ScoredChunk` dataclasses; `_recency` (linear interpolation); `_score` (multiplicative: scope_boost × authoritative_boost × type_penalty × status_penalty × recency); `rank_chunks` with per-document cap |
+| Tests | 55 unit tests (dataclasses, SQL R-03 contract, row mapper, mocked search, all ranking paths); 8 integration tests (`@pytest.mark.integration`: FTS, trigram, restricted, scope, rank_chunks boost) |
+verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 540 passed, 86% ✅
 
 ### R1.10 Evaluation harness
 | File | Content |
