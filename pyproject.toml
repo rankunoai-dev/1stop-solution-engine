@@ -89,6 +89,8 @@ ignore = ["D203", "D213", "ANN401"]
 # Scripts are developer tooling (evaluation runners, bootstrap helpers);
 # print() and relaxed annotations are expected.
 "scripts/**" = ["T20", "ANN", "D"]
+"eval/**" = ["T20", "ANN", "D", "S101"]
+"tests/eval/**" = ["S101", "S105", "S106", "D", "ANN"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

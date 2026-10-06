@@ -1,0 +1,10 @@
+{"id": "cat-001", "query": "how do I get started with RankPilot installation", "relevant_paths": ["docs/getting-started.md"], "tool_slug": null}
+{"id": "cat-002", "query": "RankPilot API authentication rate limits", "relevant_paths": ["docs/api-reference.md"], "tool_slug": null}
+{"id": "cat-003", "query": "DevOps Suite continuous integration pipeline setup stages", "relevant_paths": ["docs/ci-configuration.md"], "tool_slug": null}
+{"id": "cat-004", "query": "deployment rollback procedure DevOps Suite", "relevant_paths": ["docs/deployment.md"], "tool_slug": null}
+{"id": "cat-005", "query": "Analytics Hub weekly report generation scheduled", "relevant_paths": ["docs/reports.md"], "tool_slug": null}
+{"id": "cat-006", "query": "RankPilot connection error troubleshooting debug", "relevant_paths": ["docs/troubleshooting.md"], "tool_slug": null}
+{"id": "cat-007", "query": "DevOps Suite environment variables configuration", "relevant_paths": ["docs/setup.md"], "tool_slug": null}
+{"id": "cat-008", "query": "Analytics Hub dashboard configuration overview features", "relevant_paths": ["docs/overview.md"], "tool_slug": null}
+{"id": "cat-009", "query": "configure keyword ranking RankPilot install agent", "relevant_paths": ["docs/getting-started.md"], "tool_slug": null}
+{"id": "cat-010", "query": "GitHub Actions integration CI pipeline DevOps Suite", "relevant_paths": ["docs/ci-configuration.md"], "tool_slug": null}
