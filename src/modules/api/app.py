@@ -49,7 +49,8 @@ from src.modules.api.routes_admin_spend import router_admin_spend
 from src.modules.api.routes_admin_sync import router_admin_sync
 from src.modules.api.routes_admin_users import router_admin_users
 from src.modules.api.routes_auth import router_auth
-from src.modules.api.routes_chat import router_chat
+from src.modules.api.routes_chat import router_chat, router_conversations
+from src.modules.assistant.housekeeping import register_handlers as register_housekeeping
 from src.modules.platform.auth import bootstrap_admin
 from src.modules.platform.db import transaction
 from src.modules.platform.settings import get_onestop_settings
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         """Run startup/shutdown hooks."""
         _ = app  # FastAPI passes the app; not used here
+        register_housekeeping()
         s = get_onestop_settings()
         if s.bootstrap_admin_email:
             async with transaction() as conn:
@@ -127,6 +129,7 @@ def create_app() -> FastAPI:
     application.include_router(router_auth)
     application.include_router(router_admin_users)
     application.include_router(router_chat)
+    application.include_router(router_conversations)
     application.include_router(router_admin_spend)
     application.include_router(router_admin_jobs)
     application.include_router(router_admin_sync)

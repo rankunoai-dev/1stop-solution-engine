@@ -270,16 +270,20 @@ verify.ps1: `format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 604 passe
 | Tests | Invalid LLM output rejected; an unapproved card is not retrievable; publish indexes the card; a handover answer becomes a searchable FAQ |
 | Spike report | `S-04.md`: author scores per field and review time for the first tools |
 
-### R1.12 Answer pipeline
+### R1.12 Answer pipeline ✅
 | File | Content |
 | :-- | :-- |
 | `src/modules/assistant/prompts/answer_v1.md`, `persona_web_v1.md` | Versioned prompts (ARCHITECTURE §8.2) |
-| `src/modules/assistant/answer.py` | Steps 1–10 of §8.1: cache, retrieve, early abstain, guard, stream, citation post-check, persist |
-| `src/modules/assistant/citations.py` | `[n]` parser, mapping, unknown-marker stripping |
-| `src/modules/assistant/cache.py` | Key building, invalidation on new versions |
-| `src/modules/api/routes_chat.py` | Placeholder replaced; conversation history endpoints; feedback endpoint |
-| Housekeeping job | Delete message content older than 180 days (D-23); keep the database awake (R-25) |
-| Tests | Low-score question abstains with no LLM call; citations map to the chunks supplied; injected "ignore instructions" text inside a doc doesn't change behaviour (fake LLM asserts the delimiting); cache hit costs $0; cap reached returns sources |
+| `src/modules/assistant/answer.py` | Steps 1–10 of §8.1: cache, retrieve, early abstain, guard, stream, citation post-check, persist; module-level embedder singleton |
+| `src/modules/assistant/citations.py` | `[n]` parser, unknown-marker stripping, `detect_abstain` phrase check |
+| `src/modules/assistant/cache.py` | SHA-256 key builder, 24 h TTL lookup/write, chunk-overlap invalidation |
+| `src/modules/assistant/events.py` | Extended with `SourceItem`, `CitationEvent`, `AbstainEvent`, `CapReachedEvent` |
+| `src/modules/assistant/housekeeping.py` | Daily job: nullifies message content older than 180 days (D-23, R-25) |
+| `src/modules/api/routes_chat.py` | POST /chat (SSE), GET/GET-one /conversations, POST /conversations/{id}/feedback |
+| `src/modules/api/app.py` | Registers housekeeping handler and conversation router at startup |
+| Tests | Low-score abstain; citation event per `[n]`; injection inside `<doc>` stays sandboxed; cache hit costs $0; cap reached follows sources; helper unit tests for `_get_internal_space_id`, `_load_tool_names`, housekeeping UPDATE, cache invalidation |
+
+`verify.ps1: format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 666 passed, 85.33% ✅`
 
 ### R1.13 Web chat UI
 | File | Content |
