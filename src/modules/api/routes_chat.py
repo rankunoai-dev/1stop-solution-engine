@@ -1,55 +1,56 @@
-"""SSE streaming chat endpoint (R0.11, ARCHITECTURE §8.3).
+"""Chat and conversation endpoints (R1.12, ARCHITECTURE §8.3).
 
-Endpoint
---------
-POST /api/v1/chat
-    Stream an LLM answer as Server-Sent Events.  The client receives one
-    ``StatusEvent``, one ``TokenEvent`` (full text in R0; per-token in R1),
-    and a final ``DoneEvent``—or an ``ErrorEvent`` when something goes wrong.
+Endpoints
+---------
+POST   /api/v1/chat
+    Stream an answer as Server-Sent Events.  Calls ``answer_stream`` which
+    handles retrieval, spend guard, LLM streaming and persistence.
+
+GET    /api/v1/conversations
+    List the authenticated user's 20 most recent conversations.
+
+GET    /api/v1/conversations/{conversation_id}
+    Return one conversation with all messages and their citations.
+
+POST   /api/v1/conversations/{conversation_id}/feedback
+    Submit a thumbs-up / thumbs-down rating for a conversation.
 
 Rate limiting
 -------------
-20 requests per 60 seconds per user.  The limit is enforced inside the SSE
-generator so the rate-limit counter is incremented even when the response has
-already started streaming.  On rate-limit: an ``ErrorEvent(code="rate_limited")``
-is emitted and the stream ends.
-
-Spend guard
------------
-A ``PersistedSpendGuard`` is instantiated from settings on each request.
-``CapExceededError`` maps to ``ErrorEvent(code="cap_reached")``.
+POST /api/v1/chat is limited to 20 requests per 60 seconds per user.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncGenerator
-from decimal import Decimal
 
-from fastapi import APIRouter, Depends
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.integrations.llm.base import Message
-from src.integrations.llm.ollama_adapter import OllamaAdapter
 from src.modules.api.deps import current_user, get_db_conn
-from src.modules.assistant.events import (
-    DoneEvent,
-    ErrorEvent,
-    StatusEvent,
-    TokenEvent,
-    encode_sse,
-)
-from src.modules.assistant.llm_tool import AnswerLLMTool, AnswerRequest
+from src.modules.assistant.answer import answer_stream
 from src.modules.platform.auth import UserRow
 from src.modules.platform.rate_limit import check_and_increment
-from src.modules.platform.settings import get_onestop_settings
-from src.modules.platform.spend import CapExceededError, PersistedSpendGuard
+from src.modules.platform.tables import (
+    t_citations,
+    t_conversations,
+    t_feedback,
+    t_messages,
+)
 
-__all__ = ["router_chat"]
+__all__ = ["router_chat", "router_conversations"]
 
 router_chat = APIRouter(prefix="/api/v1", tags=["chat"])
+router_conversations = APIRouter(prefix="/api/v1", tags=["conversations"])
+
+
+# ---------------------------------------------------------------------------
+# Request / response models
+# ---------------------------------------------------------------------------
 
 
 class ChatRequest(BaseModel):
@@ -57,10 +58,31 @@ class ChatRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    message: str
-    conversation_id: str | None = None
-    max_tokens: int = 512
-    model: str = "llama3.2"
+    message: str = Field(min_length=1, max_length=4000)
+    conversation_id: uuid.UUID | None = None
+    scope_tool_id: uuid.UUID | None = None
+
+
+class FeedbackRequest(BaseModel):
+    """Body for POST /api/v1/conversations/{id}/feedback."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rating: int = Field(..., description="Must be -1 or 1")
+    reason: str | None = None
+
+    @property
+    def validated_rating(self) -> int:
+        """Return the rating after validating it is -1 or 1."""
+        if self.rating not in (-1, 1):
+            msg = "rating must be -1 or 1"
+            raise ValueError(msg)
+        return self.rating
+
+
+# ---------------------------------------------------------------------------
+# Chat endpoint
+# ---------------------------------------------------------------------------
 
 
 @router_chat.post("/chat")
@@ -71,27 +93,21 @@ async def chat(
 ) -> StreamingResponse:
     """Stream an LLM answer for *message* as Server-Sent Events.
 
-    The client should open the stream as::
-
-        EventSource("/api/v1/chat")
-
-    or consume the raw ``text/event-stream`` body.  Each event is a JSON
-    object on a ``data:`` line; the stream ends after the ``done`` or
-    ``error`` event.
+    The client should consume the raw ``text/event-stream`` body.  Each
+    event is a JSON object on a ``data:`` line.  The stream ends after a
+    ``done`` or ``error`` event.
 
     Args:
-        request: Chat input including the user message and optional model.
+        request: Chat input including the user message and optional IDs.
         user: Authenticated user; injected via ``current_user``.
         conn: Database connection; shared with the SSE generator.
 
     Returns:
         A ``StreamingResponse`` of ``text/event-stream`` events.
     """
-    s = get_onestop_settings()
+    from src.modules.assistant.events import ErrorEvent, encode_sse  # noqa: PLC0415
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        conversation_id = request.conversation_id or str(uuid.uuid4())
-
         # -- Rate limit --------------------------------------------------------
         allowed = await check_and_increment(conn, f"chat:{user.id}", 20, 60)
         if not allowed:
@@ -99,62 +115,18 @@ async def chat(
                 ErrorEvent(
                     code="rate_limited",
                     detail="Too many requests. Please wait.",
-                    conversation_id=conversation_id,
                 )
             )
             return
 
-        yield encode_sse(StatusEvent(state="thinking", conversation_id=conversation_id))
-
-        # -- Build tool --------------------------------------------------------
-        guard = PersistedSpendGuard(
-            day_cap_usd=Decimal(str(s.spend_cap_day_usd)),
-            month_cap_usd=Decimal(str(s.spend_cap_month_usd)),
-        )
-        tool = AnswerLLMTool(
-            provider=OllamaAdapter(model=request.model),
-            guard=guard,
-        )
-        answer_req = AnswerRequest(
-            messages=[Message(role="user", content=request.message)],
-            max_tokens=request.max_tokens,
-            provider_name="ollama",
-            model_name=request.model,
-        )
-
-        yield encode_sse(StatusEvent(state="answering", conversation_id=conversation_id))
-
-        # -- Execute -----------------------------------------------------------
-        try:
-            result = await tool.execute(answer_req, conn)
-        except CapExceededError:
-            yield encode_sse(
-                ErrorEvent(
-                    code="cap_reached",
-                    detail="Spend cap reached. Try again later.",
-                    conversation_id=conversation_id,
-                )
-            )
-            return
-        except Exception as exc:  # noqa: BLE001
-            yield encode_sse(
-                ErrorEvent(
-                    code="internal_error",
-                    detail=str(exc),
-                    conversation_id=conversation_id,
-                )
-            )
-            return
-
-        yield encode_sse(TokenEvent(text=result.text, conversation_id=conversation_id))
-        yield encode_sse(
-            DoneEvent(
-                conversation_id=conversation_id,
-                input_tokens=result.input_tokens,
-                output_tokens=result.output_tokens,
-                cost_usd=float(result.cost_usd),
-            )
-        )
+        async for event in answer_stream(
+            conn,
+            request.message,
+            request.conversation_id,
+            request.scope_tool_id,
+            user.id,
+        ):
+            yield event
 
     return StreamingResponse(
         event_generator(),
@@ -164,3 +136,232 @@ async def chat(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Conversation list
+# ---------------------------------------------------------------------------
+
+
+@router_conversations.get("/conversations")
+async def list_conversations(
+    user: UserRow = Depends(current_user),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> list[dict[str, object]]:
+    """List the authenticated user's 20 most recent conversations.
+
+    Returns conversations ordered by ``last_message_at`` descending.
+
+    Args:
+        user: Authenticated user.
+        conn: Database connection.
+
+    Returns:
+        List of conversation dicts with ``id``, ``channel``, ``created_at``,
+        ``last_message_at``.
+    """
+    result = await conn.execute(
+        sa.select(
+            t_conversations.c.id,
+            t_conversations.c.channel,
+            t_conversations.c.created_at,
+            t_conversations.c.last_message_at,
+        )
+        .where(t_conversations.c.user_id == user.id)
+        .order_by(t_conversations.c.last_message_at.desc())
+        .limit(20)
+    )
+    rows = result.mappings().fetchall()
+    return [
+        {
+            "id": str(row["id"]),
+            "channel": row["channel"],
+            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+            "last_message_at": (
+                row["last_message_at"].isoformat() if row["last_message_at"] else None
+            ),
+        }
+        for row in rows
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Single conversation with messages
+# ---------------------------------------------------------------------------
+
+
+@router_conversations.get("/conversations/{conversation_id}")
+async def get_conversation(
+    conversation_id: uuid.UUID,
+    user: UserRow = Depends(current_user),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> dict[str, object]:
+    """Return one conversation with all messages and their citations.
+
+    Args:
+        conversation_id: UUID of the conversation to retrieve.
+        user: Authenticated user.
+        conn: Database connection.
+
+    Returns:
+        Dict with ``id``, ``channel``, and ``messages`` (each with
+        ``id``, ``role``, ``content``, ``abstained``, ``cache_hit``,
+        ``created_at``, ``citations``).
+
+    Raises:
+        HTTPException: 404 if the conversation does not exist or is not
+            owned by the authenticated user.
+    """  # noqa: D400
+    # Check ownership
+    conv_result = await conn.execute(
+        sa.select(
+            t_conversations.c.id,
+            t_conversations.c.channel,
+            t_conversations.c.created_at,
+            t_conversations.c.last_message_at,
+        ).where(
+            t_conversations.c.id == conversation_id,
+            t_conversations.c.user_id == user.id,
+        )
+    )
+    conv_row = conv_result.mappings().fetchone()
+    if conv_row is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    # Load messages
+    msg_result = await conn.execute(
+        sa.select(
+            t_messages.c.id,
+            t_messages.c.role,
+            t_messages.c.content,
+            t_messages.c.abstained,
+            t_messages.c.cache_hit,
+            t_messages.c.created_at,
+        )
+        .where(t_messages.c.conversation_id == conversation_id)
+        .order_by(t_messages.c.created_at.asc())
+    )
+    msg_rows = msg_result.mappings().fetchall()
+
+    # Load citations for all assistant messages in one query
+    msg_ids = [row["id"] for row in msg_rows]
+    citations_by_msg: dict[str, list[dict[str, object]]] = {}
+    if msg_ids:
+        cit_result = await conn.execute(
+            sa.select(
+                t_citations.c.message_id,
+                t_citations.c.chunk_id,
+                t_citations.c.citation_index,
+            )
+            .where(t_citations.c.message_id.in_(msg_ids))
+            .order_by(t_citations.c.citation_index.asc())
+        )
+        for cit_row in cit_result.mappings():
+            key = str(cit_row["message_id"])
+            citations_by_msg.setdefault(key, []).append(
+                {
+                    "label": cit_row["citation_index"],
+                    "chunk_id": str(cit_row["chunk_id"]),
+                }
+            )
+
+    messages = [
+        {
+            "id": str(row["id"]),
+            "role": row["role"],
+            "content": row["content"],
+            "abstained": row["abstained"],
+            "cache_hit": row["cache_hit"],
+            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+            "citations": citations_by_msg.get(str(row["id"]), []),
+        }
+        for row in msg_rows
+    ]
+
+    return {
+        "id": str(conv_row["id"]),
+        "channel": conv_row["channel"],
+        "messages": messages,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Feedback
+# ---------------------------------------------------------------------------
+
+
+@router_conversations.post("/conversations/{conversation_id}/feedback")
+async def submit_feedback(
+    conversation_id: uuid.UUID,
+    request: FeedbackRequest,
+    user: UserRow = Depends(current_user),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> dict[str, object]:
+    """Submit thumbs-up / thumbs-down feedback for a conversation.
+
+    Feedback is stored against the last assistant message in the conversation.
+    Returns 404 if the conversation is not owned by the user; 409 if feedback
+    was already submitted.
+
+    Args:
+        conversation_id: UUID of the conversation to rate.
+        request: Feedback body with ``rating`` (-1 or 1) and optional ``reason``.
+        user: Authenticated user.
+        conn: Database connection.
+
+    Returns:
+        ``{"ok": true}`` on success.
+
+    Raises:
+        HTTPException: 400 if the rating is not -1 or 1.
+        HTTPException: 404 if the conversation does not exist or is not
+            owned by the authenticated user, or has no assistant message.
+        HTTPException: 409 if feedback already exists.
+    """
+    if request.rating not in (-1, 1):
+        raise HTTPException(status_code=400, detail="rating must be -1 or 1")
+
+    # Verify ownership
+    conv_result = await conn.execute(
+        sa.select(t_conversations.c.id).where(
+            t_conversations.c.id == conversation_id,
+            t_conversations.c.user_id == user.id,
+        )
+    )
+    if conv_result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    # Find the last assistant message
+    msg_result = await conn.execute(
+        sa.select(t_messages.c.id)
+        .where(
+            t_messages.c.conversation_id == conversation_id,
+            t_messages.c.role == "assistant",
+        )
+        .order_by(t_messages.c.created_at.desc())
+        .limit(1)
+    )
+    msg_id = msg_result.scalar_one_or_none()
+    if msg_id is None:
+        raise HTTPException(status_code=404, detail="No assistant message in this conversation")
+
+    # Check for duplicate
+    existing = await conn.execute(  # type: ignore[unreachable]
+        sa.select(t_feedback.c.id).where(
+            t_feedback.c.message_id == msg_id,
+            t_feedback.c.user_id == user.id,
+        )
+    )
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="Feedback already submitted")
+
+    await conn.execute(
+        sa.insert(t_feedback).values(
+            message_id=msg_id,
+            user_id=user.id,
+            rating=request.rating,
+            reason=request.reason,
+        )
+    )
+
+    return {"ok": True}

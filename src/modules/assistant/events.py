@@ -1,4 +1,4 @@
-"""SSE event models for the 1Stop streaming chat API (R0.11, ARCHITECTURE §8.3).
+"""SSE event models for the 1Stop streaming chat API (R1.12, ARCHITECTURE §8.3).
 
 These dataclasses define every event type the ``POST /api/v1/chat`` endpoint
 emits.  ``encode_sse`` serialises any of them to the raw SSE wire format so
@@ -6,15 +6,35 @@ the chat route only needs one call per event.
 
 Event flow for a successful request::
 
-    StatusEvent(state="thinking")
+    StatusEvent(state="searching")
+    SourcesEvent(items=[...])
     StatusEvent(state="answering")
-    TokenEvent(text=<full answer text>)   # one event in R0; per-token in R1
-    DoneEvent(input_tokens=…, output_tokens=…, cost_usd=…)
+    TokenEvent(text=<delta>)          # one or more
+    CitationEvent(label=n, ...)       # one per citation marker detected
+    DoneEvent(message_id=..., ...)
+
+On abstain::
+
+    StatusEvent(state="searching")
+    SourcesEvent(items=[...])
+    AbstainEvent(reason="no_relevant_sources")
+
+On cap exceeded::
+
+    StatusEvent(state="searching")
+    SourcesEvent(items=[...])
+    CapReachedEvent(scope="day")
 
 On error::
 
     StatusEvent(state="thinking")
-    ErrorEvent(code="cap_reached" | "rate_limited" | "internal_error")
+    ErrorEvent(code="internal_error")
+
+Cache hit::
+
+    StatusEvent(state="searching")
+    TokenEvent(text=<cached answer>)
+    DoneEvent(cache_hit=True, ...)
 """
 
 from __future__ import annotations
@@ -26,9 +46,14 @@ from dataclasses import field as dc_field
 from typing import Literal
 
 __all__ = [
+    "AbstainEvent",
+    "CapReachedEvent",
+    "CitationEvent",
     "DoneEvent",
     "ErrorEvent",
     "SSEEvent",
+    "SourceItem",
+    "SourcesEvent",
     "StatusEvent",
     "TokenEvent",
     "encode_sse",
@@ -45,8 +70,61 @@ class StatusEvent:
 
 
 @dataclass
+class SourceItem:
+    """One retrieved source shown to the user before the answer streams."""
+
+    label: int
+    tool: str
+    title: str
+    path: str
+    doc_date: str | None = None
+
+
+@dataclass
+class SourcesEvent:
+    """Emitted after retrieval; carries metadata for all context chunks."""
+
+    type: Literal["sources"] = dc_field(default="sources")
+    items: list[SourceItem] = dc_field(default_factory=list)
+    conversation_id: str = ""
+
+
+@dataclass
+class CitationEvent:
+    """Emitted each time a ``[n]`` citation marker is detected in the stream."""
+
+    type: Literal["citation"] = dc_field(default="citation")
+    label: int = 0
+    chunk_id: str = ""
+    tool: str = ""
+    title: str = ""
+    path: str = ""
+    heading_path: list[str] = dc_field(default_factory=list)
+    doc_date: str | None = None
+    conversation_id: str = ""
+
+
+@dataclass
+class AbstainEvent:
+    """Emitted when the pipeline decides not to answer (low relevance or no sources)."""
+
+    type: Literal["abstain"] = dc_field(default="abstain")
+    reason: str = "no_relevant_sources"
+    conversation_id: str = ""
+
+
+@dataclass
+class CapReachedEvent:
+    """Emitted when the spend guard blocks the LLM call."""
+
+    type: Literal["cap_reached"] = dc_field(default="cap_reached")
+    scope: str = "day"
+    conversation_id: str = ""
+
+
+@dataclass
 class TokenEvent:
-    """Carries a text chunk from the model (one per call in R0; per-token in R1)."""
+    """Carries a text chunk from the model (streaming delta)."""
 
     type: Literal["token"] = dc_field(default="token")
     text: str = ""
@@ -59,9 +137,12 @@ class DoneEvent:
 
     type: Literal["done"] = dc_field(default="done")
     conversation_id: str = ""
+    message_id: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float = 0.0
+    abstained: bool = False
+    cache_hit: bool = False
 
 
 @dataclass
@@ -74,15 +155,24 @@ class ErrorEvent:
     conversation_id: str = ""
 
 
-SSEEvent = StatusEvent | TokenEvent | DoneEvent | ErrorEvent
+SSEEvent = (
+    StatusEvent
+    | SourcesEvent
+    | CitationEvent
+    | AbstainEvent
+    | CapReachedEvent
+    | TokenEvent
+    | DoneEvent
+    | ErrorEvent
+)
 
 
 def encode_sse(event: SSEEvent) -> str:
     r"""Serialise *event* to the raw SSE line format ``data: {json}\n\n``.
 
-    Uses ``dataclasses.asdict`` so all fields are included in the JSON
-    payload.  ``cost_usd`` in ``DoneEvent`` is already a ``float`` so the
-    JSON encoder does not encounter a ``Decimal``.
+    Uses ``dataclasses.asdict`` so all fields — including nested dataclasses
+    such as ``SourceItem`` inside ``SourcesEvent.items`` — are included in the
+    JSON payload.
 
     Args:
         event: Any concrete SSE event dataclass.
