@@ -285,14 +285,21 @@ verify.ps1: `format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 604 passe
 
 `verify.ps1: format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 666 passed, 85.33% ✅`
 
-### R1.13 Web chat UI
+### R1.13 Web chat UI ✅
 | File | Content |
 | :-- | :-- |
-| `web/src/pages/Chat.tsx` + components | Streamed answer, citation chips (tool, doc, section, date) opening the source, abstain panel with suggested tools and "ask the maintainer", thumbs up/down with reason |
-| `web/src/pages/Tools.tsx`, `ToolDetail.tsx` | Browse published cards; filter chat by tool |
-| `web/src/pages/admin/*` | Sync, quarantine, cards review, spend (already from R0) |
-| Markdown | Sanitised renderer: no raw HTML, no images, link allowlist |
-| Tests | Vitest for rendering safety (script/img/link cases) and event handling |
+| `web/src/pages/ChatPage.tsx` | Full upgrade: handles sources, citation, abstain, cap_reached SSE events; tool-filter selector; multi-turn conversation_id threading; FeedbackBar per assistant message |
+| `web/src/pages/ToolsPage.tsx`, `ToolDetailPage.tsx` | Browse tools with search filter; navigate to filtered chat |
+| `web/src/components/SafeMarkdown.tsx` | Sanitised markdown renderer — no `dangerouslySetInnerHTML`, no images, only https:// links; bold, inline code, fenced blocks |
+| `web/src/components/SourcesPanel.tsx`, `FeedbackBar.tsx` | Collapsible sources list; thumbs-up/down submitted via `POST /conversations/{id}/feedback` |
+| `web/src/api/types.ts`, `sse.ts`, `client.ts` | New SSE union variants (sources, citation, abstain, cap_reached, updated done); streamChat options; `listTools` + `submitFeedback` API methods |
+| `src/modules/api/routes_tools.py` | `GET /api/v1/tools` — returns id/name/slug/summary for the internal space, ordered by name |
+| `tests/modules/api/test_routes_tools.py` | 4 unit tests (no-space path, rows, null summary, empty list) |
+| `web/src/components/SafeMarkdown.test.tsx` | 8 Vitest tests (XSS injection, script/img/javascript-link all render as text) |
+| `web/src/components/SourcesPanel.test.tsx` | 7 Vitest tests (empty, count, open/closed, toggle, date) |
+| `web/src/components/FeedbackBar.test.tsx` | 5 Vitest tests (render, thumbs up/down submit, confirmation, no double submit) |
+
+`verify.ps1: format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 670 passed, 85.42% ✅`
 
 ### R1.14 Security pass (S-11 subset)
 | File | Content |

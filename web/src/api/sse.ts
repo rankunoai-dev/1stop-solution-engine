@@ -18,11 +18,24 @@ export function parseSSEEvent(raw: string): SSEEvent | null {
   }
 }
 
+export interface StreamChatOptions {
+  model?: string
+  max_tokens?: number
+  conversation_id?: string | null
+  scope_tool_id?: string | null
+}
+
 export async function* streamChat(
   message: string,
-  options: { model?: string; max_tokens?: number } = {},
+  options: StreamChatOptions = {},
 ): AsyncGenerator<SSEEvent> {
   const token = getCsrfToken()
+  const body: Record<string, unknown> = { message }
+  if (options.model !== undefined) body.model = options.model
+  if (options.max_tokens !== undefined) body.max_tokens = options.max_tokens
+  if (options.conversation_id != null) body.conversation_id = options.conversation_id
+  if (options.scope_tool_id != null) body.scope_tool_id = options.scope_tool_id
+
   const res = await fetch('/api/v1/chat', {
     method: 'POST',
     credentials: 'include',
@@ -30,7 +43,7 @@ export async function* streamChat(
       'Content-Type': 'application/json',
       ...(token !== null ? { 'X-CSRF-Token': token } : {}),
     },
-    body: JSON.stringify({ message, ...options }),
+    body: JSON.stringify(body),
   })
   if (!res.ok || res.body === null) throw new Error('Chat request failed')
   const reader = res.body.getReader()
@@ -47,7 +60,6 @@ export async function* streamChat(
       if (event !== null) yield event
     }
   }
-  // Flush any remaining buffer
   if (buffer.trim().length > 0) {
     const event = parseSSEEvent(buffer.trim())
     if (event !== null) yield event

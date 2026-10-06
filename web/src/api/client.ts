@@ -1,4 +1,4 @@
-import type { UserInfo, UserRow, SpendResponse, JobRow } from './types'
+import type { UserInfo, UserRow, SpendResponse, JobRow, ToolRow } from './types'
 
 const BASE = '/api/v1'
 
@@ -44,6 +44,15 @@ export const api = {
   logout: () =>
     apiFetch<Record<string, never>>('/auth/logout', { method: 'POST' }),
   me: () => apiFetch<UserInfo>('/me'),
+  // Tools
+  listTools: () => apiFetch<ToolRow[]>('/tools'),
+  // Feedback
+  submitFeedback: (conversationId: string, rating: -1 | 1, reason?: string) =>
+    apiFetch<{ ok: boolean }>(`/conversations/${conversationId}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, reason }),
+    }),
+  // Admin
   adminUsers: () => apiFetch<UserRow[]>('/admin/users'),
   createUser: (data: { email: string; display_name?: string; role?: string }) =>
     apiFetch<UserRow>('/admin/users', {

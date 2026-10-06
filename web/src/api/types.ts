@@ -10,11 +10,51 @@ export interface VerifyCodeResponse {
   user: UserInfo
 }
 
+// Tools
+export interface ToolRow {
+  id: string
+  name: string
+  slug: string
+  summary: string | null
+}
+
+// Chat — source item inside a SourcesEvent
+export interface SourceItem {
+  label: number
+  tool: string
+  title: string
+  path: string
+  doc_date: string | null
+}
+
 // Chat SSE events
 export type SSEEvent =
   | { type: 'status'; state: string; conversation_id: string }
+  | { type: 'sources'; items: SourceItem[]; conversation_id: string }
+  | {
+      type: 'citation'
+      label: number
+      chunk_id: string
+      tool: string
+      title: string
+      path: string
+      heading_path: string[]
+      doc_date: string | null
+      conversation_id: string
+    }
+  | { type: 'abstain'; reason: string; conversation_id: string }
+  | { type: 'cap_reached'; scope: string; conversation_id: string }
   | { type: 'token'; text: string; conversation_id: string }
-  | { type: 'done'; conversation_id: string; input_tokens: number; output_tokens: number; cost_usd: number }
+  | {
+      type: 'done'
+      conversation_id: string
+      message_id: string
+      input_tokens: number
+      output_tokens: number
+      cost_usd: number
+      abstained: boolean
+      cache_hit: boolean
+    }
   | { type: 'error'; code: string; detail: string; conversation_id: string }
 
 // Admin

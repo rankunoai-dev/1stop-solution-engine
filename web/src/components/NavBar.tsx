@@ -21,6 +21,12 @@ export function NavBar() {
         >
           Chat
         </Link>
+        <Link
+          to="/tools"
+          className={`navbar-link${isActive('/tools') ? ' active' : ''}`}
+        >
+          Tools
+        </Link>
         {user?.role === 'admin' && (
           <>
             <Link

@@ -589,3 +589,300 @@
   outline: none;
   border-color: var(--color-border-focus);
 }
+
+/* ─── Chat tool filter bar ───────────────────────────────────── */
+.chat-tool-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-6);
+  background: var(--color-surface-alt);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.chat-tool-bar__label {
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+/* ─── Chat message group (bubble + sources + feedback) ───────── */
+.chat-message-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* ─── Message bubble variants ────────────────────────────────── */
+.message-bubble--abstain {
+  border-color: var(--color-warning, #e9a800);
+}
+
+.message-bubble--cap {
+  border-color: var(--color-warning, #e9a800);
+  background: color-mix(in srgb, var(--color-warning, #e9a800) 8%, var(--color-surface-alt));
+}
+
+.message-bubble__abstain-label,
+.message-bubble__cap-label {
+  font-style: italic;
+  font-size: 0.875rem;
+  opacity: 0.8;
+}
+
+/* ─── SafeMarkdown rendered content ──────────────────────────── */
+.safe-markdown {
+  display: inline;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.safe-markdown strong {
+  font-weight: 700;
+}
+
+.safe-markdown .md-inline-code {
+  font-family: monospace;
+  font-size: 0.875em;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.safe-markdown .md-link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.safe-markdown pre {
+  display: block;
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  font-family: monospace;
+  font-size: 0.875em;
+}
+
+/* ─── Sources panel ──────────────────────────────────────────── */
+.sources-panel {
+  display: flex;
+  flex-direction: column;
+  max-width: 720px;
+  margin-left: 0;
+}
+
+.sources-panel__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  transition: color var(--transition), background var(--transition);
+  cursor: pointer;
+  background: none;
+  border: none;
+  width: fit-content;
+}
+
+.sources-panel__toggle:hover {
+  color: var(--color-text);
+  background: var(--color-surface-alt);
+}
+
+.sources-panel__label {
+  font-weight: 500;
+}
+
+.sources-panel__chevron {
+  font-size: 0.625rem;
+}
+
+.sources-panel__list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-border);
+}
+
+.sources-panel__item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: 0.8125rem;
+}
+
+.sources-panel__badge {
+  font-weight: 600;
+  color: var(--color-accent);
+  min-width: 2rem;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.sources-panel__title {
+  color: var(--color-text);
+  flex: 1;
+}
+
+.sources-panel__tool {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.sources-panel__date {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+/* ─── Feedback bar ───────────────────────────────────────────── */
+.feedback-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 720px;
+  padding: 0 var(--space-2);
+}
+
+.feedback-bar--done {
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.feedback-bar__label {
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+}
+
+.feedback-bar__btn {
+  background: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 2px var(--space-2);
+  cursor: pointer;
+  font-size: 1rem;
+  transition: background var(--transition), border-color var(--transition);
+  line-height: 1.5;
+}
+
+.feedback-bar__btn:hover {
+  background: var(--color-surface-alt);
+  border-color: var(--color-border-focus);
+}
+
+.feedback-bar__btn--active {
+  background: var(--color-accent-light);
+  border-color: var(--color-accent);
+}
+
+/* ─── Tools page ─────────────────────────────────────────────── */
+.tools-page {
+  flex: 1;
+  padding: var(--space-6);
+  max-width: 900px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.tools-page__header {
+  margin-bottom: var(--space-5);
+}
+
+.tools-page__title {
+  font-size: 1.375rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.tools-page__subtitle {
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+  margin-top: var(--space-1);
+}
+
+.tools-page__search {
+  margin-bottom: var(--space-5);
+  max-width: 400px;
+}
+
+.tools-page__status {
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.tools-page__status--error {
+  color: var(--color-error);
+}
+
+.tools-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.tool-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.tool-card:hover {
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.tool-card__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-card__name {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-accent);
+  text-decoration: none;
+}
+
+.tool-card__name:hover {
+  text-decoration: underline;
+}
+
+.tool-card__summary {
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+  margin-top: var(--space-1);
+}
+
+.tool-card__actions {
+  flex-shrink: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.tool-detail__actions {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
