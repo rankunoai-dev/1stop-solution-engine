@@ -177,11 +177,14 @@
 | Tests | Fixture workbook with missing/extra columns and empty cells; incomplete rows kept with issues; unchanged token → no download |
 | Spike report | `docs/investigation/spikes/S-01_S-02.md`: access scope proven; row count, columns, completeness of the real registry |
 
-### R1.3 GitHub client
+### R1.3 GitHub client ✅
 | File | Content |
 | :-- | :-- |
-| `src/integrations/github/client.py` | `latest_commit(repo, branch)`, `tree(repo, sha)`, `blob(repo, path, sha)`; rate-limit key `github.api`; retries; size limits |
-| Tests | `respx`-recorded fixtures; 404/403 handling; size limit enforced |
+| `src/integrations/github/__init__.py` | Package init |
+| `src/integrations/github/client.py` | `GitHubContentProvider` implementing the sync `ContentProvider` protocol; `current_revision()` → latest commit SHA; `list_paths()` → recursive git-tree (blob-only, 1 MiB per-file cap, 20 MiB repo cap); `read_file(path)` → base64-decoded UTF-8 text or None; security gate in `_should_exclude()` blocks `.env*`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json` and `node_modules/`, `venv/`, `vendor/` dirs at both tree-load and read-call time; rate-limit key `github.api` at 80 RPM; exponential-backoff retries on 5xx/network errors only (403/404 are not retried) |
+| `src/modules/ingestion/sync.py` | `_handle_sync_source` wired: `github_repo` kind dispatches to `_sync_github`; logs result counters |
+| Tests | 23 unit tests (respx mocks): SHA caching, 404/403 errors, blob filtering, env/cert/node_modules exclusion, 1 MiB per-file limit, 20 MiB repo cap (list_paths + read_file running total), binary-file skip, retry on 5xx, exhaustion raises IntegrationError |
+verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 563 passed, 85.49% ✅
 
 ### R1.4 Secret gate (S-03)
 | File | Content |
@@ -239,13 +242,22 @@ verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 485 passed, 85
 | Tests | 55 unit tests (dataclasses, SQL R-03 contract, row mapper, mocked search, all ranking paths); 8 integration tests (`@pytest.mark.integration`: FTS, trigram, restricted, scope, rank_chunks boost) |
 verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 540 passed, 86% ✅
 
-### R1.10 Evaluation harness
+### R1.10 Evaluation harness ✅
 | File | Content |
 | :-- | :-- |
-| `eval/sets/catalog.jsonl`, `eval/sets/in_tool.jsonl` | Seed sets: fixture questions now; real questions from the owner/users as they arrive |
-| `eval/run.py` | Retrieval metrics (recall@5, MRR, p95) at $0; optional judged answers with `--max-spend` |
-| CI | Retrieval eval on the fixture corpus; fails on regression beyond tolerance |
-| Spike report | `S-05.md`: FTS-only vs vector-only vs hybrid vs weighted on real docs |
+| `eval/__init__.py` | Package marker |
+| `eval/corpus.py` | Fixture corpus: 3 tools (rankpilot, devops-suite, analytics-hub), 8 `CorpusDoc` entries with FTS-optimised content |
+| `eval/metrics.py` | Pure metric functions: `recall_at_k`, `mrr`, `ndcg_at_k`, `percentile` |
+| `eval/sets/catalog.jsonl` | 10 cross-tool golden queries (tool_slug null) |
+| `eval/sets/in_tool.jsonl` | 5 tool-scoped golden queries |
+| `eval/runner.py` | `EvalQuery`, `QueryResult`, `EvalResult` dataclasses; `CONFIGS` dict; `seed_corpus`; `run_eval_set`; `format_report` |
+| `eval/run.py` | CLI entry: `--set`, `--config`, `--top-k`, `--threshold`, `--db-url`; exits 1 on regression |
+| `tests/eval/test_metrics.py` | 28 unit tests for all four metric functions |
+| `tests/eval/test_runner.py` | 14 unit tests (no DB) + 8 integration tests (recall ≥ 0.6 gate) |
+| `docs/investigation/S-05.md` | Spike report: hybrid vs FTS-only vs vector-only; dummy-embedding rationale; thresholds |
+| CI (`eval-gate` job) | pgvector service container; `pytest tests/eval/ -m integration`; recall@5 ≥ 0.6 |
+
+verify.ps1: `format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 604 passed, 85% ✅`
 
 ### R1.11 Tool cards, review and handover (S-04, D-29)
 | File | Content |

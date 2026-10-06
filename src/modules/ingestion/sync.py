@@ -66,8 +66,48 @@ async def _handle_sync_source(job: jobs.ClaimedJob) -> None:
             return
         kind = source["kind"]
 
-    raise NotImplementedError(
-        f"ContentProvider for kind={kind!r} not implemented (available in R1.3+)"
+        if kind == "github_repo":
+            await _sync_github(conn, source_id, dict(source))
+        else:
+            raise NotImplementedError(f"ContentProvider for kind={kind!r} not implemented")
+
+
+async def _sync_github(
+    conn: AsyncConnection,
+    source_id: uuid.UUID,
+    source: dict[str, Any],
+) -> None:
+    """Wire GitHubContentProvider and call the ingestion pipeline."""
+    from src.integrations.embeddings.fastembed_local import FastEmbedLocal  # noqa: PLC0415
+    from src.integrations.github.client import GitHubContentProvider  # noqa: PLC0415
+    from src.modules.ingestion.pipeline import sync_source  # noqa: PLC0415
+    from src.modules.platform.settings import get_onestop_settings  # noqa: PLC0415
+
+    settings = get_onestop_settings()
+    if settings.github_token is None:
+        _logger.error("GITHUB_TOKEN not configured; cannot sync source %s", source_id)
+        return
+
+    locator: dict[str, Any] = source.get("locator") or {}
+    repo: str | None = locator.get("repo")
+    if not repo:
+        _logger.error("source %s locator missing 'repo' key: %r", source_id, locator)
+        return
+
+    provider = GitHubContentProvider(
+        token=settings.github_token.get_secret_value(),
+        repo=repo,
+        branch=locator.get("branch", "main"),
+    )
+    embedder = FastEmbedLocal()
+    result = await sync_source(conn, source_id, provider, embedder)
+    _logger.info(
+        "github sync complete: source=%s new=%d unchanged=%d deleted=%d quarantined=%d",
+        source_id,
+        result.files_new_version,
+        result.files_unchanged,
+        result.files_deleted,
+        result.files_quarantined,
     )
 
 

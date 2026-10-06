@@ -1,0 +1,5 @@
+{"id": "it-001", "query": "configure API key environment variable", "relevant_paths": ["docs/getting-started.md", "docs/api-reference.md"], "tool_slug": "rankpilot"}
+{"id": "it-002", "query": "rate limit error handling HTTP 429", "relevant_paths": ["docs/troubleshooting.md", "docs/api-reference.md"], "tool_slug": "rankpilot"}
+{"id": "it-003", "query": "set up CI pipeline stages configuration", "relevant_paths": ["docs/ci-configuration.md"], "tool_slug": "devops-suite"}
+{"id": "it-004", "query": "rollback failed deployment procedure", "relevant_paths": ["docs/deployment.md"], "tool_slug": "devops-suite"}
+{"id": "it-005", "query": "generate scheduled weekly report export", "relevant_paths": ["docs/reports.md"], "tool_slug": "analytics-hub"}
