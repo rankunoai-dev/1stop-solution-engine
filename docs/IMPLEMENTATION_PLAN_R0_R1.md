@@ -259,16 +259,19 @@ verify.ps1: format ✅ lint ✅ layers ✅ mypy strict ✅ pytest 540 passed, 86
 
 verify.ps1: `format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 604 passed, 85% ✅`
 
-### R1.11 Tool cards, review and handover (S-04, D-29)
+### R1.11 Tool cards, review and handover (S-04, D-29) ✅
 | File | Content |
 | :-- | :-- |
-| `src/modules/catalog/extract.py` | Deterministic facts from manifests: stack, runtime, entry points |
-| `src/modules/catalog/draft.py` | `DraftCardTool(BaseTool, FINANCIAL)`: one structured call → `ToolCard` + `CardFieldEvidence`; schema-validated; retry once on invalid JSON |
-| `src/modules/catalog/review.py` | States draft → in_review → published; signed review link for the author (expires in 14 days); publishing writes a `card` document and indexes it |
-| `src/modules/catalog/handover.py` | The handover questionnaire (P4.8) → `handover_answers` → `faq` documents |
-| API + web pages | Card review/edit form, evidence shown per field, handover form, published card page |
-| Tests | Invalid LLM output rejected; an unapproved card is not retrievable; publish indexes the card; a handover answer becomes a searchable FAQ |
-| Spike report | `S-04.md`: author scores per field and review time for the first tools |
+| `src/modules/catalog/schemas.py` | `ToolCard`, `CardFieldEvidence`, `CardState`, `HANDOVER_QUESTIONS` (8 questions) |
+| `src/modules/catalog/extract.py` | Deterministic facts from manifests: stack, entry_points, capabilities |
+| `src/modules/catalog/draft.py` | `DraftCardTool` (async, FINANCIAL, follows AnswerLLMTool pattern): one structured LLM call → `ToolCard` + `CardFieldEvidence`; schema-validated; retry once on invalid JSON; cost recorded with `purpose="card_draft"` |
+| `src/modules/catalog/review.py` | State machine draft → in_review → published; HMAC-SHA256 signed review link (14-day expiry); publishing upserts a `card` document + version row in `t_documents`/`t_document_versions` |
+| `src/modules/catalog/handover.py` | 8 handover questions; save_answer (delete+insert); is_handover_complete; create_faq_documents (one FAQ doc row per answer) |
+| `src/modules/api/routes_catalog.py` | 7 admin endpoints: list/get/update card, submit/approve, get/post handover |
+| Web | `AdminCardsPage`, `AdminCardReviewPage`, `AdminHandoverPage`; NavBar Cards link; types + client additions |
+| Tests | Invalid LLM output rejected; publish indexes card (4 DB statements); handover answer creates FAQ doc; signed link verified and expiry checked; API endpoints unit-tested |
+**verify.ps1:** `format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 713 passed, 85.27% ✅`
+**Note:** DraftCardTool follows AnswerLLMTool pattern (async, not BaseTool subclass) because BaseTool.execute() is synchronous. S-04 spike (author scoring per field) deferred to first real card review.
 
 ### R1.12 Answer pipeline ✅
 | File | Content |

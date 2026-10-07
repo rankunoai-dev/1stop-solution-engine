@@ -90,6 +90,32 @@ export interface SpendResponse {
     kill_switch: boolean
   }
 }
+// Catalog — tool cards
+export interface CardListItem {
+  tool_id: string
+  name: string
+  slug: string
+  state: string
+}
+export interface CardDetail {
+  tool_id: string
+  state: string
+  card: Record<string, unknown>
+  evidence: Record<string, unknown>
+  drafted_model: string | null
+  version: number
+}
+export interface HandoverQuestion {
+  key: string
+  question: string
+  answer: string | null
+}
+export interface HandoverState {
+  tool_id: string
+  complete: boolean
+  questions: HandoverQuestion[]
+}
+
 export interface JobRow {
   id: string
   kind: string

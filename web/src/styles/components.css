@@ -886,3 +886,98 @@
   gap: var(--space-3);
   margin-top: var(--space-5);
 }
+
+/* ─── Admin Card / Handover pages ─────────────────────────────── */
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.admin-table th {
+  font-weight: 600;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+}
+
+.card-state {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.card-state--none { background: var(--color-border); color: var(--color-text-muted); }
+.card-state--draft { background: #fef3c7; color: #92400e; }
+.card-state--review { background: #dbeafe; color: #1e40af; }
+.card-state--published { background: #dcfce7; color: #166534; }
+
+.card-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 720px;
+}
+
+.card-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.card-form__label {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.card-form__evidence {
+  font-weight: 400;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
+.card-form__textarea {
+  resize: vertical;
+}
+
+.card-form__actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.handover-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 720px;
+}
+
+.handover-form__question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.handover-form__label {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.handover-form__saved {
+  font-weight: 400;
+  font-size: 0.75rem;
+  color: var(--color-success, #166534);
+}
+
+.handover-form__textarea {
+  resize: vertical;
+}

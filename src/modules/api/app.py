@@ -49,6 +49,7 @@ from src.modules.api.routes_admin_spend import router_admin_spend
 from src.modules.api.routes_admin_sync import router_admin_sync
 from src.modules.api.routes_admin_users import router_admin_users
 from src.modules.api.routes_auth import router_auth
+from src.modules.api.routes_catalog import router_catalog
 from src.modules.api.routes_chat import router_chat, router_conversations
 from src.modules.api.routes_tools import router_tools
 from src.modules.assistant.housekeeping import register_handlers as register_housekeeping
@@ -135,6 +136,7 @@ def create_app() -> FastAPI:
     application.include_router(router_admin_jobs)
     application.include_router(router_admin_sync)
     application.include_router(router_tools)
+    application.include_router(router_catalog)
 
     # -- SPA (last; must come after all API routes to avoid intercepting them) -
     static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "web", "dist")
