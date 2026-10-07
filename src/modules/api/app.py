@@ -57,6 +57,7 @@ from src.modules.api.routes_tools import router_tools
 from src.modules.assistant.housekeeping import register_handlers as register_housekeeping
 from src.modules.platform.auth import bootstrap_admin
 from src.modules.platform.db import transaction
+from src.modules.platform.feedback_digest import register_handlers as register_feedback_digest
 from src.modules.platform.settings import get_onestop_settings
 
 __all__ = ["app", "create_app"]
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
         """Run startup/shutdown hooks."""
         _ = app  # FastAPI passes the app; not used here
         register_housekeeping()
+        register_feedback_digest()
         s = get_onestop_settings()
         if s.bootstrap_admin_email:
             async with transaction() as conn:

@@ -52,6 +52,7 @@ __all__ = [
     "t_messages",
     "t_citations",
     "t_feedback",
+    "t_feedback_digests",
     "t_answer_cache",
 ]
 
@@ -579,6 +580,12 @@ t_chunks = sa.Table(
     sa.Column("embedding", sa.Text()),
     sa.Column("embedding_model", sa.Text()),
     sa.Column(
+        "feedback_score",
+        sa.Float(),
+        nullable=False,
+        server_default=sa.text("0.0"),
+    ),
+    sa.Column(
         "created_at",
         sa.DateTime(timezone=True),
         nullable=False,
@@ -824,11 +831,51 @@ t_feedback = sa.Table(
     sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
     sa.Column("rating", sa.SmallInteger(), nullable=False),
     sa.Column("reason", sa.Text()),
+    sa.Column("question_text", sa.Text()),
+    sa.Column("answer_text", sa.Text()),
+    sa.Column("tool_id", postgresql.UUID(as_uuid=True)),
     sa.Column(
         "created_at",
         sa.DateTime(timezone=True),
         nullable=False,
         server_default=sa.text("now()"),
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Feedback digests — one row per weekly self-improving run (R1.15)
+# ---------------------------------------------------------------------------
+
+t_feedback_digests = sa.Table(
+    "feedback_digests",
+    metadata,
+    sa.Column(
+        "id",
+        postgresql.UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column(
+        "run_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("now()"),
+    ),
+    sa.Column("window_from", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("window_to", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("total_pos", sa.Integer(), nullable=False),
+    sa.Column("total_neg", sa.Integer(), nullable=False),
+    sa.Column(
+        "stats",
+        postgresql.JSONB(),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column(
+        "actions_taken",
+        postgresql.JSONB(),
+        nullable=False,
+        server_default=sa.text("'{}'"),
     ),
 )
 
