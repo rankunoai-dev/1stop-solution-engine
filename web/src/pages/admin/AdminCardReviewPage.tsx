@@ -1,0 +1,194 @@
+import { useState, useEffect } from 'react'
+import { useParams, Link } from 'react-router-dom'
+import { NavBar } from '../../components/NavBar'
+import { api } from '../../api/client'
+import type { CardDetail, HandoverState } from '../../api/types'
+
+const CARD_FIELDS = [
+  { key: 'problem', label: 'Problem' },
+  { key: 'inputs', label: 'Inputs' },
+  { key: 'outputs', label: 'Outputs' },
+  { key: 'how_to_run', label: 'How to Run' },
+  { key: 'stack', label: 'Stack' },
+] as const
+
+export function AdminCardReviewPage() {
+  const { toolId } = useParams<{ toolId: string }>()
+  const [card, setCard] = useState<CardDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+
+  // Local edit state — free-text per field
+  const [fields, setFields] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    if (toolId === undefined) return
+    api
+      .getCard(toolId)
+      .then((d) => {
+        setCard(d)
+        const initial: Record<string, string> = {}
+        for (const { key } of CARD_FIELDS) {
+          initial[key] = String((d.card as Record<string, unknown>)[key] ?? '')
+        }
+        setFields(initial)
+      })
+      .catch((e: unknown) => {
+        if (e instanceof Error && e.message === 'Not Found') {
+          // No card yet — start empty
+          setCard({ tool_id: toolId, state: 'draft', card: {}, evidence: {}, drafted_model: null, version: 0 })
+        } else {
+          setError(e instanceof Error ? e.message : 'Failed to load')
+        }
+      })
+      .finally(() => setLoading(false))
+  }, [toolId])
+
+  async function handleSave() {
+    if (toolId === undefined) return
+    setSaving(true)
+    setMsg(null)
+    try {
+      const cardPayload: Record<string, unknown> = {
+        problem: fields.problem ?? '',
+        inputs: fields.inputs ?? '',
+        outputs: fields.outputs ?? '',
+        how_to_run: fields.how_to_run ?? '',
+        stack: fields.stack ?? '',
+        entry_points: (card?.card as Record<string, unknown>)?.entry_points ?? [],
+        capabilities: (card?.card as Record<string, unknown>)?.capabilities ?? [],
+        guardrails: (card?.card as Record<string, unknown>)?.guardrails ?? [],
+        limitations: (card?.card as Record<string, unknown>)?.limitations ?? [],
+      }
+      await api.updateCard(toolId, cardPayload, card?.evidence ?? {})
+      setMsg('Saved.')
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Save failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleSubmit() {
+    if (toolId === undefined) return
+    setSaving(true)
+    setMsg(null)
+    try {
+      await api.submitCard(toolId)
+      setCard((prev) => prev ? { ...prev, state: 'in_review' } : prev)
+      setMsg('Submitted for review.')
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Submit failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleApprove() {
+    if (toolId === undefined) return
+    setSaving(true)
+    setMsg(null)
+    try {
+      await api.approveCard(toolId)
+      setCard((prev) => prev ? { ...prev, state: 'published' } : prev)
+      setMsg('Card published.')
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Approve failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const isDraft = card?.state === 'draft' || card?.state === undefined
+  const isInReview = card?.state === 'in_review'
+
+  return (
+    <div className="page-shell">
+      <NavBar />
+      <div className="admin-page">
+        <div className="admin-page__header">
+          <Link to="/admin/cards" className="btn btn--sm btn--secondary">
+            ← All cards
+          </Link>
+          <h1 className="admin-page__title">Tool Card</h1>
+          {card !== null && (
+            <p className="admin-page__subtitle">State: {card.state}</p>
+          )}
+        </div>
+
+        {loading && <p className="tools-page__status">Loading…</p>}
+        {error !== null && (
+          <p className="tools-page__status tools-page__status--error">{error}</p>
+        )}
+        {msg !== null && <p className="tools-page__status">{msg}</p>}
+
+        {card !== null && !loading && (
+          <div className="card-form">
+            {CARD_FIELDS.map(({ key, label }) => (
+              <div key={key} className="card-form__field">
+                <label className="card-form__label" htmlFor={`field-${key}`}>
+                  {label}
+                  {card.evidence[key] !== undefined && String(card.evidence[key]).length > 0 && (
+                    <span className="card-form__evidence">
+                      {' '}
+                      (evidence: {String(card.evidence[key])})
+                    </span>
+                  )}
+                </label>
+                <textarea
+                  id={`field-${key}`}
+                  className="form-input card-form__textarea"
+                  value={fields[key] ?? ''}
+                  onChange={(e) => setFields((prev) => ({ ...prev, [key]: e.target.value }))}
+                  disabled={!isDraft || saving}
+                  rows={3}
+                />
+              </div>
+            ))}
+
+            <div className="card-form__actions">
+              {isDraft && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() => { void handleSave() }}
+                    disabled={saving}
+                  >
+                    {saving ? 'Saving…' : 'Save draft'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--secondary"
+                    onClick={() => { void handleSubmit() }}
+                    disabled={saving}
+                  >
+                    Submit for review
+                  </button>
+                </>
+              )}
+              {isInReview && (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => { void handleApprove() }}
+                  disabled={saving}
+                >
+                  {saving ? 'Approving…' : 'Approve & publish'}
+                </button>
+              )}
+              <Link
+                to={`/admin/cards/${toolId ?? ''}/handover`}
+                className="btn btn--secondary"
+              >
+                Handover form →
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

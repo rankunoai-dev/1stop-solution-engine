@@ -9,6 +9,9 @@ import { ToolDetailPage } from './pages/ToolDetailPage'
 import { AdminUsersPage } from './pages/admin/AdminUsersPage'
 import { AdminSpendPage } from './pages/admin/AdminSpendPage'
 import { AdminJobsPage } from './pages/admin/AdminJobsPage'
+import { AdminCardsPage } from './pages/admin/AdminCardsPage'
+import { AdminCardReviewPage } from './pages/admin/AdminCardReviewPage'
+import { AdminHandoverPage } from './pages/admin/AdminHandoverPage'
 
 export function App() {
   return (
@@ -61,6 +64,30 @@ export function App() {
             element={
               <AdminRoute>
                 <AdminJobsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/cards"
+            element={
+              <AdminRoute>
+                <AdminCardsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/cards/:toolId"
+            element={
+              <AdminRoute>
+                <AdminCardReviewPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/cards/:toolId/handover"
+            element={
+              <AdminRoute>
+                <AdminHandoverPage />
               </AdminRoute>
             }
           />

@@ -31,9 +31,15 @@ export function NavBar() {
           <>
             <Link
               to="/admin/users"
-              className={`navbar-link${isActive('/admin') ? ' active' : ''}`}
+              className={`navbar-link${isActive('/admin/users') ? ' active' : ''}`}
             >
               Admin
+            </Link>
+            <Link
+              to="/admin/cards"
+              className={`navbar-link${isActive('/admin/cards') ? ' active' : ''}`}
+            >
+              Cards
             </Link>
           </>
         )}

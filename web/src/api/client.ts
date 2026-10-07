@@ -1,4 +1,4 @@
-import type { UserInfo, UserRow, SpendResponse, JobRow, ToolRow } from './types'
+import type { UserInfo, UserRow, SpendResponse, JobRow, ToolRow, CardListItem, CardDetail, HandoverState } from './types'
 
 const BASE = '/api/v1'
 
@@ -78,4 +78,22 @@ export const api = {
     apiFetch<JobRow[]>(`/admin/jobs${status !== undefined ? `?status=${status}` : ''}`),
   retryJob: (id: string) =>
     apiFetch<JobRow>(`/admin/jobs/${id}/retry`, { method: 'POST', body: '{}' }),
+  // Catalog
+  adminCards: () => apiFetch<CardListItem[]>('/admin/cards'),
+  getCard: (toolId: string) => apiFetch<CardDetail>(`/admin/cards/${toolId}`),
+  updateCard: (toolId: string, card: Record<string, unknown>, evidence: Record<string, unknown>) =>
+    apiFetch<{ ok: string }>(`/admin/cards/${toolId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ card, evidence }),
+    }),
+  submitCard: (toolId: string) =>
+    apiFetch<{ ok: string }>(`/admin/cards/${toolId}/submit`, { method: 'POST', body: '{}' }),
+  approveCard: (toolId: string) =>
+    apiFetch<{ ok: string }>(`/admin/cards/${toolId}/approve`, { method: 'POST', body: '{}' }),
+  getHandover: (toolId: string) => apiFetch<HandoverState>(`/admin/cards/${toolId}/handover`),
+  saveHandoverAnswer: (toolId: string, questionKey: string, answer: string) =>
+    apiFetch<{ ok: string; complete: boolean }>(`/admin/cards/${toolId}/handover`, {
+      method: 'POST',
+      body: JSON.stringify({ question_key: questionKey, answer }),
+    }),
 }
