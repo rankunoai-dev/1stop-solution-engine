@@ -1,4 +1,4 @@
-import type { UserInfo, UserRow, SpendResponse, JobRow, ToolRow, CardListItem, CardDetail, HandoverState } from './types'
+import type { UserInfo, UserRow, SpendResponse, JobRow, ToolRow, CardListItem, CardDetail, HandoverState, QuarantineItem, AuditRow } from './types'
 
 const BASE = '/api/v1'
 
@@ -96,4 +96,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ question_key: questionKey, answer }),
     }),
+  // Quarantine
+  listQuarantine: (unresolvedOnly = false) =>
+    apiFetch<QuarantineItem[]>(`/admin/quarantine?unresolved_only=${unresolvedOnly}`),
+  resolveQuarantine: (id: string, note: string) =>
+    apiFetch<QuarantineItem>(`/admin/quarantine/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
+  // Audit
+  listAudit: (action?: string, actorUserId?: string, limit = 100) => {
+    const params = new URLSearchParams()
+    if (action) params.set('action', action)
+    if (actorUserId) params.set('actor_user_id', actorUserId)
+    params.set('limit', String(limit))
+    return apiFetch<AuditRow[]>(`/admin/audit?${params}`)
+  },
 }

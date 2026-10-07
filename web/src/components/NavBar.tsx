@@ -41,6 +41,18 @@ export function NavBar() {
             >
               Cards
             </Link>
+            <Link
+              to="/admin/quarantine"
+              className={`navbar-link${isActive('/admin/quarantine') ? ' active' : ''}`}
+            >
+              Quarantine
+            </Link>
+            <Link
+              to="/admin/audit"
+              className={`navbar-link${isActive('/admin/audit') ? ' active' : ''}`}
+            >
+              Audit
+            </Link>
           </>
         )}
         <button

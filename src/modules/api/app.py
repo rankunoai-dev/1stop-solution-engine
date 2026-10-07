@@ -44,7 +44,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.core.config import Environment
+from src.modules.api.routes_admin_audit import router_admin_audit
 from src.modules.api.routes_admin_jobs import router_admin_jobs
+from src.modules.api.routes_admin_quarantine import router_admin_quarantine
 from src.modules.api.routes_admin_spend import router_admin_spend
 from src.modules.api.routes_admin_sync import router_admin_sync
 from src.modules.api.routes_admin_users import router_admin_users
@@ -137,6 +139,8 @@ def create_app() -> FastAPI:
     application.include_router(router_admin_sync)
     application.include_router(router_tools)
     application.include_router(router_catalog)
+    application.include_router(router_admin_quarantine)
+    application.include_router(router_admin_audit)
 
     # -- SPA (last; must come after all API routes to avoid intercepting them) -
     static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "web", "dist")

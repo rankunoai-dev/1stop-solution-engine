@@ -12,6 +12,8 @@ import { AdminJobsPage } from './pages/admin/AdminJobsPage'
 import { AdminCardsPage } from './pages/admin/AdminCardsPage'
 import { AdminCardReviewPage } from './pages/admin/AdminCardReviewPage'
 import { AdminHandoverPage } from './pages/admin/AdminHandoverPage'
+import AdminQuarantinePage from './pages/admin/AdminQuarantinePage'
+import AdminAuditPage from './pages/admin/AdminAuditPage'
 
 export function App() {
   return (
@@ -88,6 +90,22 @@ export function App() {
             element={
               <AdminRoute>
                 <AdminHandoverPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/quarantine"
+            element={
+              <AdminRoute>
+                <AdminQuarantinePage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/audit"
+            element={
+              <AdminRoute>
+                <AdminAuditPage />
               </AdminRoute>
             }
           />
