@@ -58,6 +58,7 @@ class TestMetadata:
             "messages",
             "citations",
             "feedback",
+            "feedback_digests",
             "answer_cache",
         }
         # metadata.tables keys are "schema.table_name"

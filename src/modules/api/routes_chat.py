@@ -355,12 +355,38 @@ async def submit_feedback(
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="Feedback already submitted")
 
+    # Snapshot context for the digest job (no extra round-trip: single query)
+    snap_result = await conn.execute(
+        sa.text("""
+            SELECT
+                m_asst.content AS answer_text,
+                c.host_tool_id AS tool_id,
+                (
+                    SELECT m_user.content
+                    FROM onestop.messages m_user
+                    WHERE m_user.conversation_id = :conv_id
+                      AND m_user.role = 'user'
+                      AND m_user.created_at < m_asst.created_at
+                    ORDER BY m_user.created_at DESC
+                    LIMIT 1
+                ) AS question_text
+            FROM onestop.messages m_asst
+            JOIN onestop.conversations c ON c.id = m_asst.conversation_id
+            WHERE m_asst.id = :msg_id
+        """),
+        {"conv_id": str(conversation_id), "msg_id": str(msg_id)},
+    )
+    snap = snap_result.mappings().fetchone()
+
     await conn.execute(
         sa.insert(t_feedback).values(
             message_id=msg_id,
             user_id=user.id,
             rating=request.rating,
             reason=request.reason,
+            question_text=snap["question_text"] if snap else None,
+            answer_text=snap["answer_text"] if snap else None,
+            tool_id=snap["tool_id"] if snap else None,
         )
     )
 

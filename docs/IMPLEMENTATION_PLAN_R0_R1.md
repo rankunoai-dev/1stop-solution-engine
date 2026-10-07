@@ -318,13 +318,30 @@ verify.ps1: `format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 604 passe
 
 `verify.ps1: format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 724 passed, 85.49% ✅`
 
-### R1.15 Security pass (S-11 subset)
+### R1.15 Self-Improving Feedback Loop ✅
+
+Migration 0004, tables extension, weekly background job, snapshot on submission.
+
+**Verify:** `.\scripts\verify.ps1` — 739 passed, 85.84% coverage, all gates green.
+
+| File | Content |
+| :-- | :-- |
+| `migrations/versions/0004_self_improving.py` | Alembic 0004: extends feedback (question_text, answer_text, tool_id), extends chunks (feedback_score), creates feedback_digests, seeds feedback_digest schedule |
+| `src/modules/platform/tables.py` | t_feedback extended; t_chunks extended; t_feedback_digests added |
+| `src/modules/platform/feedback_digest.py` | FEEDBACK_DIGEST_KIND, register_handlers(), _run(), cache invalidation, chunk score adjustment, digest write |
+| `src/modules/api/routes_chat.py` | submit_feedback now snapshots question_text, answer_text, tool_id at submission time |
+| `src/modules/api/app.py` | register_feedback_digest() called at startup |
+| `tests/modules/platform/test_feedback_digest.py` | 14 unit tests across register, window, cache, chunk score, stats, smoke |
+| `tests/modules/platform/test_tables.py` | Added feedback_digests to expected schema set |
+| `docs/SELF_IMPROVING_SPEC.md` | Full technical specification for future reference |
+
+### R1.16 Security pass (S-11 subset)
 | File | Content |
 | :-- | :-- |
 | `tests/redteam/` | Injection in a README and a `CLAUDE.md`; system-prompt extraction attempts; markdown exfiltration; restricted-doc access by staff; oversized input. Fake-LLM structural tests in CI; a small live run (≤ $0.50) before the R1 exit |
 | `docs/security/STEP5_R1.md` | The 8 Step 5 answers, updated with reality |
 
-### R1.15 Docs drift and R1 review
+### R1.16 Docs drift and R1 review
 README "what works" and run instructions; ARCHITECTURE updated to as-built; ADRs for anything decided during R1; risk register refreshed; spike reports linked.
 
 **R1 exit criteria**
