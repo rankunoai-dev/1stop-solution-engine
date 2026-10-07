@@ -304,7 +304,21 @@ verify.ps1: `format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 604 passe
 
 `verify.ps1: format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 670 passed, 85.42% ✅`
 
-### R1.14 Security pass (S-11 subset)
+### R1.14 Quarantine & Audit Log Admin UI ✅
+| File | Content |
+| :-- | :-- |
+| `src/modules/api/routes_admin_quarantine.py` | `GET /api/v1/admin/quarantine` (list items, filter `?unresolved_only=true`); `POST /quarantine/{id}/resolve` (CSRF; marks resolved, writes audit row); joins `sources` + `tools` for context |
+| `src/modules/api/routes_admin_audit.py` | `GET /api/v1/admin/audit` (list, newest first; filter by action prefix and/or actor_user_id; cap 500); LEFT JOINs `users` for actor email/name |
+| `web/src/pages/admin/AdminQuarantinePage.tsx` | Table with rule badge, tool name, quarantine date, resolve note input + Resolve button; unresolved-only toggle |
+| `web/src/pages/admin/AdminAuditPage.tsx` | Read-only log: id, timestamp, actor (email or "system"), action, target, collapsible JSON detail panel; action-prefix filter |
+| `web/src/api/types.ts` | Added `QuarantineItem`, `AuditRow` interfaces |
+| `web/src/api/client.ts` | Added `listQuarantine`, `resolveQuarantine`, `listAudit` API calls |
+| `tests/modules/api/test_routes_admin_quarantine.py` | 6 unit tests: list (resolved, unresolved, empty); resolve (success — 4 DB calls verified; 404; 422 already-resolved) |
+| `tests/modules/api/test_routes_admin_audit.py` | 5 unit tests: list rows, system actor null, empty, limit capped at 500, `at` serialised as ISO string |
+
+`verify.ps1: format ✅  lint ✅  layers ✅  mypy strict ✅  pytest 724 passed, 85.49% ✅`
+
+### R1.15 Security pass (S-11 subset)
 | File | Content |
 | :-- | :-- |
 | `tests/redteam/` | Injection in a README and a `CLAUDE.md`; system-prompt extraction attempts; markdown exfiltration; restricted-doc access by staff; oversized input. Fake-LLM structural tests in CI; a small live run (≤ $0.50) before the R1 exit |

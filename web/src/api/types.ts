@@ -126,3 +126,30 @@ export interface JobRow {
   created_at: string
   error: string | null
 }
+
+// Quarantine
+export interface QuarantineItem {
+  id: string
+  path: string
+  rule: string
+  line_number: number | null
+  resolved_at: string | null
+  resolved_by: string | null
+  resolution_note: string | null
+  created_at: string | null
+  source_locator: string | null
+  tool_name: string | null
+  tool_slug: string | null
+}
+
+// Audit log
+export interface AuditRow {
+  id: number
+  at: string | null
+  actor_user_id: string | null
+  actor_email: string | null
+  actor_name: string | null
+  action: string
+  target: string
+  detail: Record<string, unknown>
+}
