@@ -100,6 +100,7 @@ _CLAIM_SQL = sa.text(
         WHERE (
             (status IN ('queued', 'failed') AND run_after <= now())
             OR (status = 'running'
+                AND attempts < max_attempts
                 AND locked_at + (:lock_s * INTERVAL '1 second') < now())
         )
         AND kind = ANY(:kinds)
@@ -163,7 +164,7 @@ async def claim(
     worker_id: str,
     kinds: list[str],
     *,
-    lock_expiry_s: int = 30,
+    lock_expiry_s: int = 900,
 ) -> ClaimedJob | None:
     """Atomically claim one pending job for *worker_id*.
 

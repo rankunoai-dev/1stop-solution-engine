@@ -243,6 +243,18 @@ class TestSyncSourceIntegration:
         ).fetchone()
         assert doc.is_deleted is True
 
+        active_chunks = (
+            await db_conn.execute(
+                sa.select(sa.func.count())
+                .select_from(t_chunks)
+                .where(
+                    t_chunks.c.document_version_id == doc.current_version_id,
+                    t_chunks.c.is_active.is_(True),
+                )
+            )
+        ).scalar()
+        assert active_chunks == 0
+
     async def test_quarantined_file_not_ingested(self, db_conn: AsyncConnection) -> None:
         """A file flagged by the scanner creates a quarantine_items row."""
         space_id, tool_id = await _create_space_and_tool(db_conn)

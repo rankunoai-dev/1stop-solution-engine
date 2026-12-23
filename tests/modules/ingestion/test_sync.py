@@ -7,9 +7,17 @@ a real database.
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from src.modules.ingestion.sync import SYNC_SOURCE_KIND, enqueue_sync_source, register_handlers
+from pydantic import SecretStr
+
+from src.modules.ingestion.sync import (
+    SYNC_SOURCE_KIND,
+    _prefetch_provider,
+    _sync_github,
+    enqueue_sync_source,
+    register_handlers,
+)
 from src.modules.platform import jobs
 
 
@@ -75,3 +83,141 @@ class TestEnqueueSyncSource:
 
         key = mock_enqueue.call_args.kwargs["idempotency_key"]
         assert str(source_id) in key
+
+    async def test_repeated_enqueue_without_revision_uses_distinct_keys(self):
+        source_id = uuid.uuid4()
+        conn = AsyncMock()
+
+        with patch(
+            "src.modules.ingestion.sync.jobs.enqueue", return_value=uuid.uuid4()
+        ) as mock_enqueue:
+            await enqueue_sync_source(conn, source_id)
+            await enqueue_sync_source(conn, source_id)
+
+        key1 = mock_enqueue.call_args_list[0].kwargs["idempotency_key"]
+        key2 = mock_enqueue.call_args_list[1].kwargs["idempotency_key"]
+        assert key1 != key2
+        assert str(source_id) in key1
+        assert str(source_id) in key2
+
+    async def test_enqueue_with_revision_uses_deterministic_key(self):
+        source_id = uuid.uuid4()
+        conn = AsyncMock()
+
+        with patch(
+            "src.modules.ingestion.sync.jobs.enqueue", return_value=uuid.uuid4()
+        ) as mock_enqueue:
+            await enqueue_sync_source(conn, source_id, revision="abc123")
+            await enqueue_sync_source(conn, source_id, revision="abc123")
+
+        key1 = mock_enqueue.call_args_list[0].kwargs["idempotency_key"]
+        key2 = mock_enqueue.call_args_list[1].kwargs["idempotency_key"]
+        assert key1 == key2 == f"sync:{source_id}:abc123"
+
+
+class TestPrefetchAndOffTransactionSync:
+    def test_prefetch_skips_when_revision_matches(self):
+        provider = MagicMock()
+        provider.current_revision.return_value = "rev-same"
+        assert _prefetch_provider(provider, "rev-same") is None
+        provider.list_paths.assert_not_called()
+        provider.read_file.assert_not_called()
+
+    def test_prefetch_reads_only_indexable_files(self):
+        provider = MagicMock()
+        provider.current_revision.return_value = "rev-new"
+        provider.list_paths.return_value = ["README.md", "src/app.py", "docs/guide.md"]
+        files = {
+            "1stop.yaml": "include:\n  - '**/*.md'\n",
+            "README.md": "# Hello",
+            "docs/guide.md": "# Guide",
+        }
+        provider.read_file.side_effect = lambda p: files.get(p)
+
+        snap = _prefetch_provider(provider, "rev-old")
+        assert snap is not None
+        assert snap.current_revision() == "rev-new"
+        assert snap.list_paths() == ["README.md", "docs/guide.md"]
+        assert snap.read_file("README.md") == "# Hello"
+        assert snap.read_file("src/app.py") is None
+        assert snap.read_file("1stop.yaml") == files["1stop.yaml"]
+
+    async def test_sync_github_prefetches_before_opening_transaction(self):
+        source_id = uuid.uuid4()
+        source = {
+            "kind": "github_repo",
+            "locator": {"repo": "org/repo", "branch": "main"},
+            "last_revision": "rev-1",
+        }
+        events: list[str] = []
+
+        fake_settings = MagicMock()
+        fake_settings.github_token = SecretStr("ghp_test")
+
+        fake_prefetched = MagicMock()
+        fake_result = MagicMock(
+            files_new_version=1,
+            files_unchanged=0,
+            files_deleted=0,
+            files_quarantined=0,
+        )
+
+        async def fake_to_thread(fn, *args, **kwargs):
+            events.append("prefetch")
+            return fake_prefetched
+
+        class FakeTx:
+            async def __aenter__(self):
+                events.append("tx_enter")
+                return AsyncMock()
+
+            async def __aexit__(self, *args):
+                events.append("tx_exit")
+                return False
+
+        async def fake_sync_source(conn, sid, prov, emb):
+            events.append("sync_source")
+            assert prov is fake_prefetched
+            return fake_result
+
+        with (
+            patch(
+                "src.modules.platform.settings.get_onestop_settings",
+                return_value=fake_settings,
+            ),
+            patch("src.integrations.github.client.GitHubContentProvider"),
+            patch("src.integrations.embeddings.fastembed_local.FastEmbedLocal"),
+            patch("src.modules.ingestion.sync.asyncio.to_thread", side_effect=fake_to_thread),
+            patch("src.modules.platform.db.transaction", side_effect=lambda: FakeTx()),
+            patch("src.modules.ingestion.pipeline.sync_source", side_effect=fake_sync_source),
+        ):
+            await _sync_github(source_id, source)
+
+        assert events == ["prefetch", "tx_enter", "sync_source", "tx_exit"]
+
+    async def test_sync_github_skips_transaction_when_revision_unchanged(self):
+        source_id = uuid.uuid4()
+        source = {
+            "kind": "github_repo",
+            "locator": {"repo": "org/repo", "branch": "main"},
+            "last_revision": "rev-same",
+        }
+        fake_settings = MagicMock()
+        fake_settings.github_token = SecretStr("ghp_test")
+
+        with (
+            patch(
+                "src.modules.platform.settings.get_onestop_settings",
+                return_value=fake_settings,
+            ),
+            patch("src.integrations.github.client.GitHubContentProvider"),
+            patch(
+                "src.modules.ingestion.sync.asyncio.to_thread",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch("src.modules.platform.db.transaction") as mock_tx,
+        ):
+            await _sync_github(source_id, source)
+
+        mock_tx.assert_not_called()

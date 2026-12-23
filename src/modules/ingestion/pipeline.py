@@ -16,6 +16,7 @@ production.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -30,6 +31,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.integrations.embeddings.base import Embedder
+from src.modules.assistant.cache import invalidate_for_chunks
 from src.modules.ingestion.chunker import chunk_document
 from src.modules.ingestion.doc_types import (
     AdrStatus,
@@ -339,15 +341,19 @@ async def _insert_chunks(
     return len(rows)
 
 
-async def _retire_chunks(conn: AsyncConnection, version_id: uuid.UUID) -> int:
-    """Mark all chunks for *version_id* inactive; return the count updated."""
+async def _retire_chunks(conn: AsyncConnection, version_id: uuid.UUID) -> list[uuid.UUID]:
+    """Mark active chunks for *version_id* inactive; return retired chunk ids."""
     stmt = (
         sa.update(t_chunks)
-        .where(t_chunks.c.document_version_id == version_id)
+        .where(
+            t_chunks.c.document_version_id == version_id,
+            t_chunks.c.is_active.is_(True),
+        )
         .values(is_active=False)
+        .returning(t_chunks.c.id)
     )
     result = await conn.execute(stmt)
-    return result.rowcount
+    return [cast(uuid.UUID, row[0]) for row in result.fetchall()]
 
 
 async def _record_quarantine(
@@ -355,8 +361,23 @@ async def _record_quarantine(
     space_id: uuid.UUID,
     source_id: uuid.UUID,
     hit: ScanHit,
-) -> None:
-    """Insert a quarantine record for *hit*."""
+) -> bool:
+    """Insert a quarantine record for *hit* unless an unresolved one already exists.
+
+    Returns ``True`` when a new row was inserted, ``False`` when deduplicated.
+    """
+    existing = await conn.execute(
+        sa.select(t_quarantine_items.c.id)
+        .where(
+            t_quarantine_items.c.source_id == source_id,
+            t_quarantine_items.c.path == hit.path,
+            t_quarantine_items.c.rule == hit.rule_id,
+            t_quarantine_items.c.resolved_at.is_(None),
+        )
+        .limit(1)
+    )
+    if existing.scalar_one_or_none() is not None:
+        return False
     await conn.execute(
         sa.insert(t_quarantine_items).values(
             space_id=space_id,
@@ -366,6 +387,7 @@ async def _record_quarantine(
             line_number=hit.line,
         )
     )
+    return True
 
 
 async def _mark_deleted_docs(
@@ -373,21 +395,43 @@ async def _mark_deleted_docs(
     source_id: uuid.UUID,
     current_paths: set[str],
     existing_paths: set[str],
-) -> int:
-    """Mark documents as deleted if they no longer appear in the source."""
+) -> tuple[int, list[uuid.UUID]]:
+    """Mark removed documents deleted and deactivate all of their active chunks.
+
+    Returns ``(deleted_doc_count, retired_chunk_ids)``.
+    """
     deleted = existing_paths - current_paths
     if not deleted:
-        return 0
+        return 0, []
     stmt = (
         sa.update(t_documents)
         .where(
             t_documents.c.source_id == source_id,
             t_documents.c.path.in_(deleted),
+            t_documents.c.is_deleted.is_(False),
         )
         .values(is_deleted=True, updated_at=sa.text("now()"))
+        .returning(t_documents.c.id)
     )
     result = await conn.execute(stmt)
-    return result.rowcount
+    deleted_doc_ids = [cast(uuid.UUID, row[0]) for row in result.fetchall()]
+    if not deleted_doc_ids:
+        return 0, []
+
+    version_ids_subq = sa.select(t_document_versions.c.id).where(
+        t_document_versions.c.document_id.in_(deleted_doc_ids)
+    )
+    chunk_result = await conn.execute(
+        sa.update(t_chunks)
+        .where(
+            t_chunks.c.document_version_id.in_(version_ids_subq),
+            t_chunks.c.is_active.is_(True),
+        )
+        .values(is_active=False)
+        .returning(t_chunks.c.id)
+    )
+    retired_ids = [cast(uuid.UUID, row[0]) for row in chunk_result.fetchall()]
+    return len(deleted_doc_ids), retired_ids
 
 
 async def _update_source_revision(
@@ -445,7 +489,7 @@ async def sync_source(
 
     # Step 1 — revision guard
     source = await _load_source(conn, source_id)
-    current_rev = provider.current_revision()
+    current_rev = await asyncio.to_thread(provider.current_revision)
     if source.get("last_revision") == current_rev:
         _logger.debug("source %s already at revision %s; skipping", source_id, current_rev)
         return SyncResult(source_skipped=True)
@@ -454,7 +498,7 @@ async def sync_source(
     tool_id: uuid.UUID = source["tool_id"]
 
     # Step 2 — 1stop.yaml
-    yaml_text = provider.read_file("1stop.yaml")
+    yaml_text = await asyncio.to_thread(provider.read_file, "1stop.yaml")
     if yaml_text:
         try:
             cfg = OneStopYaml.from_text(yaml_text)
@@ -465,13 +509,13 @@ async def sync_source(
         cfg = OneStopYaml()
 
     # Step 3 — path list
-    all_paths = provider.list_paths()
+    all_paths = await asyncio.to_thread(provider.list_paths)
     indexable = _select_indexable(all_paths, cfg)
 
     # Step 4 — fetch content
     content_map: dict[str, str] = {}
     for path in indexable:
-        text = provider.read_file(path)
+        text = await asyncio.to_thread(provider.read_file, path)
         if text is not None:
             content_map[path] = text
 
@@ -484,6 +528,7 @@ async def sync_source(
     existing = await _load_existing_docs(conn, source_id)
 
     result = SyncResult(files_quarantined=len(scan_hits))
+    retired_chunk_ids: list[uuid.UUID] = []
 
     for path in clean_paths:
         content = content_map[path]
@@ -507,7 +552,7 @@ async def sync_source(
 
         raw_chunks = chunk_document(content, meta.doc_type)
         chunk_texts = [c.text for c in raw_chunks]
-        vectors = embedder.embed(chunk_texts)
+        vectors = await asyncio.to_thread(embedder.embed, chunk_texts)
 
         n_inserted = await _insert_chunks(
             conn, space_id, tool_id, version_id, raw_chunks, vectors, embedder.model_name, meta
@@ -515,16 +560,24 @@ async def sync_source(
 
         old_version_id = existing_entry["version_id"] if existing_entry else None
         if old_version_id:
-            n_retired = await _retire_chunks(conn, old_version_id)
-            result.chunks_retired += n_retired
+            old_retired = await _retire_chunks(conn, old_version_id)
+            retired_chunk_ids.extend(old_retired)
+            result.chunks_retired += len(old_retired)
 
         result.files_new_version += 1
         result.chunks_inserted += n_inserted
 
-    # Step 6 — mark deleted
-    result.files_deleted = await _mark_deleted_docs(
+    # Step 6 — mark deleted and deactivate their chunks
+    n_deleted, deleted_chunk_ids = await _mark_deleted_docs(
         conn, source_id, set(clean_paths), set(existing.keys())
     )
+    result.files_deleted = n_deleted
+    retired_chunk_ids.extend(deleted_chunk_ids)
+    result.chunks_retired += len(deleted_chunk_ids)
+
+    # Step 6b — invalidate cached answers citing any retired chunks
+    if retired_chunk_ids:
+        await invalidate_for_chunks(conn, retired_chunk_ids)
 
     # Step 7 — stamp source
     await _update_source_revision(conn, source_id, current_rev)

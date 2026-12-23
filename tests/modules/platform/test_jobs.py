@@ -125,6 +125,18 @@ class TestClaim:
         await claim(conn, "w1", ["test_kind"])
         conn.execute.assert_awaited_once()
 
+    async def test_default_lock_expiry_is_900_seconds(self):
+        conn = _make_claim_conn(None)
+        await claim(conn, "w1", ["test_kind"])
+        params = conn.execute.call_args.args[1]
+        assert params["lock_s"] == 900
+
+    async def test_stale_lock_recovery_respects_max_attempts(self):
+        conn = _make_claim_conn(None)
+        await claim(conn, "w1", ["test_kind"])
+        sql_text = conn.execute.call_args.args[0].text
+        assert "attempts < max_attempts" in sql_text
+
 
 # ---------------------------------------------------------------------------
 # Unit tests — complete
