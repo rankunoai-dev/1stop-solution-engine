@@ -15,14 +15,56 @@ describe('parseSSEEvent', () => {
   })
 
   it('parses a done event', () => {
-    const raw = 'data: {"type":"done","conversation_id":"c1","input_tokens":10,"output_tokens":20,"cost_usd":0.001}'
+    const raw =
+      'data: {"type":"done","conversation_id":"c1","message_id":"m1","input_tokens":10,"output_tokens":20,"cost_usd":0.001,"abstained":false,"cache_hit":false}'
     const event = parseSSEEvent(raw)
     expect(event).toEqual({
       type: 'done',
       conversation_id: 'c1',
+      message_id: 'm1',
       input_tokens: 10,
       output_tokens: 20,
       cost_usd: 0.001,
+      abstained: false,
+      cache_hit: false,
+    })
+  })
+
+  it('parses sources, citation, abstain, and cap_reached events', () => {
+    const sourcesRaw =
+      'data: {"type":"sources","items":[{"label":1,"tool":"rae","title":"Intro","path":"README.md","doc_date":"2026-10-01"}],"conversation_id":"c1"}'
+    expect(parseSSEEvent(sourcesRaw)).toEqual({
+      type: 'sources',
+      items: [
+        { label: 1, tool: 'rae', title: 'Intro', path: 'README.md', doc_date: '2026-10-01' },
+      ],
+      conversation_id: 'c1',
+    })
+
+    const citationRaw =
+      'data: {"type":"citation","label":1,"chunk_id":"ch1","tool":"rae","title":"Intro","path":"README.md","heading_path":["Setup"],"doc_date":null,"conversation_id":"c1"}'
+    expect(parseSSEEvent(citationRaw)).toEqual({
+      type: 'citation',
+      label: 1,
+      chunk_id: 'ch1',
+      tool: 'rae',
+      title: 'Intro',
+      path: 'README.md',
+      heading_path: ['Setup'],
+      doc_date: null,
+      conversation_id: 'c1',
+    })
+
+    expect(parseSSEEvent('data: {"type":"abstain","reason":"no_relevant_sources","conversation_id":"c1"}')).toEqual({
+      type: 'abstain',
+      reason: 'no_relevant_sources',
+      conversation_id: 'c1',
+    })
+
+    expect(parseSSEEvent('data: {"type":"cap_reached","scope":"day","conversation_id":"c1"}')).toEqual({
+      type: 'cap_reached',
+      scope: 'day',
+      conversation_id: 'c1',
     })
   })
 
@@ -55,7 +97,16 @@ describe('streamChat', () => {
       { type: 'status', state: 'thinking', conversation_id: 'c1' },
       { type: 'token', text: 'Hello', conversation_id: 'c1' },
       { type: 'token', text: ' world', conversation_id: 'c1' },
-      { type: 'done', conversation_id: 'c1', input_tokens: 5, output_tokens: 10, cost_usd: 0.0001 },
+      {
+        type: 'done',
+        conversation_id: 'c1',
+        message_id: 'm1',
+        input_tokens: 5,
+        output_tokens: 10,
+        cost_usd: 0.0001,
+        abstained: false,
+        cache_hit: false,
+      },
     ]
 
     // Build SSE body: each event separated by double newline

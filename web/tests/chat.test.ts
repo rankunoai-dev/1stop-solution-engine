@@ -15,7 +15,16 @@ describe('useSSE / streamChat accumulation', () => {
       { type: 'token', text: 'Hello', conversation_id: 'c1' },
       { type: 'token', text: ' world', conversation_id: 'c1' },
       { type: 'token', text: '!', conversation_id: 'c1' },
-      { type: 'done', conversation_id: 'c1', input_tokens: 5, output_tokens: 10, cost_usd: 0.0001 },
+      {
+        type: 'done',
+        conversation_id: 'c1',
+        message_id: 'm1',
+        input_tokens: 5,
+        output_tokens: 10,
+        cost_usd: 0.0001,
+        abstained: false,
+        cache_hit: false,
+      },
     ]
 
     // Mock streamChat to yield the mock events
@@ -91,7 +100,16 @@ describe('useSSE / streamChat accumulation', () => {
 
   it('reset clears events and status', async () => {
     vi.spyOn(sseModule, 'streamChat').mockImplementation(async function* () {
-      yield { type: 'done', conversation_id: 'c1', input_tokens: 1, output_tokens: 1, cost_usd: 0 } as SSEEvent
+      yield {
+        type: 'done',
+        conversation_id: 'c1',
+        message_id: 'm1',
+        input_tokens: 1,
+        output_tokens: 1,
+        cost_usd: 0,
+        abstained: false,
+        cache_hit: false,
+      }
     })
 
     const { result } = renderHook(() => useSSE())

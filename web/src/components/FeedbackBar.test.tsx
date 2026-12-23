@@ -25,7 +25,7 @@ describe('FeedbackBar', () => {
     render(<FeedbackBar messageId="msg-1" conversationId="conv-1" />)
     fireEvent.click(screen.getByLabelText('Thumbs up'))
     await waitFor(() => {
-      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 1, undefined)
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 1)
     })
   })
 
@@ -33,7 +33,7 @@ describe('FeedbackBar', () => {
     render(<FeedbackBar messageId="msg-1" conversationId="conv-1" />)
     fireEvent.click(screen.getByLabelText('Thumbs down'))
     await waitFor(() => {
-      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', -1, undefined)
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', -1)
     })
   })
 
