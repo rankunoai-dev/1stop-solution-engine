@@ -96,9 +96,17 @@ def create_app() -> FastAPI:
         )
 
     # -- CORS -----------------------------------------------------------------
-    cors_origins: list[str] = (
-        [s.app_url] if s.environment == Environment.PRODUCTION and s.app_url else ["*"]
-    )
+    if s.app_url:
+        cors_origins: list[str] = [s.app_url]
+    elif s.environment == Environment.PRODUCTION:
+        cors_origins = []
+    else:
+        cors_origins = [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+        ]
 
     application.add_middleware(
         CORSMiddleware,

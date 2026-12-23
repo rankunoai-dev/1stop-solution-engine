@@ -166,7 +166,7 @@ class TestListToolsIntegration:
     ) -> None:
         from tests.modules.api.test_routes_chat import _login as _do_login  # noqa: PLC0415
 
-        token = await _do_login(client, db_conn, f"tools-{uuid.uuid4()}@test.com")
+        token, _ = await _do_login(client, db_conn, f"tools-{uuid.uuid4()}@test.com")
         res = await client.get("/api/v1/tools", cookies={"session": token})
         assert res.status_code == 200
         assert res.json() == []
@@ -194,7 +194,7 @@ class TestListToolsIntegration:
                 summary="Does stuff",
             )
         )
-        token = await _do_login(client, db_conn, f"tools2-{uuid.uuid4()}@test.com")
+        token, _ = await _do_login(client, db_conn, f"tools2-{uuid.uuid4()}@test.com")
         res = await client.get("/api/v1/tools", cookies={"session": token})
         assert res.status_code == 200
         data = res.json()

@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from src.core.config import Environment
 from src.modules.api.deps import current_user, get_db_conn, verify_csrf
 from src.modules.platform.auth import (
     UserRow,
@@ -99,14 +100,16 @@ async def request_code(
     per IP.  Both limits are checked but the response is always the same
     generic message so callers cannot enumerate valid addresses.
     """
-    email_lower = body.email.lower()
+    email_lower = body.email.strip().lower()
     client_ip = request.client.host if request.client else "unknown"
 
-    # Apply rate limits; even when exceeded we still return 200 (no enumeration).
-    await check_and_increment(conn, f"otp_req:{email_lower}", 3, 600)
-    await check_and_increment(conn, f"otp_req_ip:{client_ip}", 10, 300)
+    # Apply rate limits; even when exceeded we still return 200 (no enumeration),
+    # but skip generating/sending a new OTP.
+    allowed_email = await check_and_increment(conn, f"otp_req:{email_lower}", 3, 600)
+    allowed_ip = await check_and_increment(conn, f"otp_req_ip:{client_ip}", 10, 300)
 
-    await request_login_code(conn, email_lower)
+    if allowed_email and allowed_ip:
+        await request_login_code(conn, email_lower)
     return {"detail": "If this address is registered, a login code has been sent."}
 
 
@@ -121,7 +124,7 @@ async def verify_code(
 
     Rate-limited to 10 requests per 15 minutes per email.
     """
-    email_lower = body.email.lower()
+    email_lower = body.email.strip().lower()
 
     # Per-email rate limit: 10 attempts per 15 minutes.
     allowed = await check_and_increment(conn, f"otp_verify:{email_lower}", 10, 900)
@@ -143,6 +146,7 @@ async def verify_code(
         _SESSION_COOKIE,
         raw_token,
         httponly=True,
+        secure=s.environment is Environment.PRODUCTION,
         samesite="lax",
         max_age=_SESSION_MAX_AGE,
     )
@@ -164,7 +168,13 @@ async def logout(
     _ = user  # authentication side-effect; user identity not needed here
     token = request.cookies.get(_SESSION_COOKIE) or request.headers.get("X-Session-Token", "")
     await revoke_session(conn, token)
-    response.delete_cookie(_SESSION_COOKIE)
+    s = get_onestop_settings()
+    response.delete_cookie(
+        _SESSION_COOKIE,
+        httponly=True,
+        secure=s.environment is Environment.PRODUCTION,
+        samesite="lax",
+    )
     return {"detail": "Logged out."}
 
 

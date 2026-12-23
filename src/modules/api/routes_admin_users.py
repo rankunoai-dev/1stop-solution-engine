@@ -170,7 +170,8 @@ async def create_user(
         raise HTTPException(status_code=422, detail=f"role must be one of {sorted(_VALID_ROLES)}")
 
     # Check for duplicate email.
-    dup = await conn.execute(sa.select(t_users.c.id).where(t_users.c.email == body.email.lower()))
+    email_lower = body.email.strip().lower()
+    dup = await conn.execute(sa.select(t_users.c.id).where(t_users.c.email == email_lower))
     if dup.fetchone() is not None:
         raise HTTPException(status_code=409, detail="Email already registered.")
 
@@ -178,7 +179,7 @@ async def create_user(
     await conn.execute(
         sa.insert(t_users).values(
             id=new_id,
-            email=body.email.lower(),
+            email=email_lower,
             display_name=body.display_name,
             role=role,
         )
@@ -212,7 +213,8 @@ async def patch_user(
     - Cannot deactivate or demote the last active admin.
     """
     # Validate role if provided.
-    if body.role is not None and body.role not in _VALID_ROLES:
+    role = body.role.lower() if body.role is not None else None
+    if role is not None and role not in _VALID_ROLES:
         raise HTTPException(status_code=422, detail=f"role must be one of {sorted(_VALID_ROLES)}")
 
     # Fetch the target user.
@@ -230,13 +232,15 @@ async def patch_user(
     target_id: uuid.UUID = uuid.UUID(str(target_row["id"]))
     target_is_admin: bool = target_row["role"] == "admin"
 
-    # Guard: cannot deactivate self.
+    # Guard: cannot deactivate or demote self.
     if body.is_active is False and target_id == admin.id:
         raise HTTPException(status_code=422, detail="Cannot deactivate your own account.")
+    if role is not None and role != "admin" and target_id == admin.id:
+        raise HTTPException(status_code=422, detail="Cannot demote your own account.")
 
     # Guard: cannot remove the last admin.
     will_lose_admin = target_is_admin and (
-        body.is_active is False or (body.role is not None and body.role != "admin")
+        body.is_active is False or (role is not None and role != "admin")
     )
     if will_lose_admin:
         count_result = await conn.execute(_COUNT_OTHER_ADMINS_SQL, {"target_id": target_id})
@@ -251,8 +255,8 @@ async def patch_user(
     values: dict[str, Any] = {}
     if body.is_active is not None:
         values["is_active"] = body.is_active
-    if body.role is not None:
-        values["role"] = body.role
+    if role is not None:
+        values["role"] = role
     if body.display_name is not None:
         values["display_name"] = body.display_name
 

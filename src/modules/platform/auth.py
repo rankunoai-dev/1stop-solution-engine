@@ -215,12 +215,17 @@ async def verify_login_code(
     if not hmac.compare_digest(_hash_code(code), stored_hash):
         return VerifyResult.INVALID, None
 
-    # 4. Mark the code consumed and refresh the user's last_login_at.
-    await conn.execute(
-        sa.update(t_login_codes)
-        .where(t_login_codes.c.id == code_id)
-        .values(consumed_at=sa.text("now()"))
+    # 4. Atomically mark the code consumed so concurrent requests cannot replay it.
+    consumed = await conn.execute(
+        sa.text(
+            "UPDATE onestop.login_codes"
+            " SET consumed_at = now()"
+            " WHERE id = :id AND consumed_at IS NULL"
+        ),
+        {"id": code_id},
     )
+    if consumed.rowcount == 0:
+        return VerifyResult.INVALID, None
     await conn.execute(
         sa.update(t_users).where(t_users.c.email == email).values(last_login_at=sa.text("now()"))
     )

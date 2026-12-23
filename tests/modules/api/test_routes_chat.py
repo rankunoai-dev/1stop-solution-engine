@@ -41,8 +41,8 @@ async def _login(
     conn: AsyncConnection,
     email: str,
     role: str = "staff",
-) -> str:
-    """Create a user and session; return the session token."""
+) -> tuple[str, str]:
+    """Create a user and session; return (session_token, csrf_token)."""
     from src.modules.platform.auth import _generate_otp, _hash_code  # noqa: PLC0415
 
     await _create_user(conn, email, role=role)
@@ -57,7 +57,9 @@ async def _login(
     )
     resp = await client.post("/api/v1/auth/verify-code", json={"email": email, "code": raw_code})
     assert resp.status_code == 200
-    return str(resp.cookies.get("session") or resp.headers.get("X-Session-Token", ""))
+    token = str(resp.cookies.get("session") or resp.headers.get("X-Session-Token", ""))
+    csrf = str(resp.json().get("csrf_token", ""))
+    return token, csrf
 
 
 async def _create_space(conn: AsyncConnection, slug: str = "internal") -> uuid.UUID:
@@ -102,7 +104,7 @@ class TestChatRequestSchema:
         self, client: AsyncClient, db_conn: AsyncConnection
     ) -> None:
         """The 'model' field no longer exists; extra fields should be rejected."""
-        token = await _login(client, db_conn, "schema_test@test.com")
+        token, csrf = await _login(client, db_conn, "schema_test@test.com")
 
         # Mock answer_stream to avoid hitting Ollama
         async def _fake_stream(*args, **kwargs):  # type: ignore[no-untyped-def]
@@ -114,7 +116,7 @@ class TestChatRequestSchema:
             resp = await client.post(
                 "/api/v1/chat",
                 json={"message": "hi", "model": "gpt-4"},
-                headers={"X-Session-Token": token},
+                headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
             )
         # extra="forbid" means 422 for unknown fields
         assert resp.status_code == 422
@@ -123,7 +125,7 @@ class TestChatRequestSchema:
         self, client: AsyncClient, db_conn: AsyncConnection
     ) -> None:
         """Valid request with message-only is accepted."""
-        token = await _login(client, db_conn, "valid_chat@test.com")
+        token, csrf = await _login(client, db_conn, "valid_chat@test.com")
 
         async def _fake_stream(*args, **kwargs):  # type: ignore[no-untyped-def]
             from src.modules.assistant.events import DoneEvent, encode_sse  # noqa: PLC0415
@@ -134,7 +136,7 @@ class TestChatRequestSchema:
             resp = await client.post(
                 "/api/v1/chat",
                 json={"message": "hi"},
-                headers={"X-Session-Token": token},
+                headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
             )
         assert resp.status_code == 200
 
@@ -147,7 +149,7 @@ class TestChatRateLimit:
         db_conn: AsyncConnection,
     ) -> None:
         """When rate limit is exceeded, an error event with code=rate_limited is emitted."""
-        token = await _login(client, db_conn, "chat_rl@test.com")
+        token, csrf = await _login(client, db_conn, "chat_rl@test.com")
         assert token, "login failed"
 
         with patch(
@@ -157,7 +159,7 @@ class TestChatRateLimit:
             resp = await client.post(
                 "/api/v1/chat",
                 json={"message": "hello"},
-                headers={"X-Session-Token": token},
+                headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
             )
 
         assert resp.status_code == 200
@@ -176,7 +178,7 @@ class TestChatRateLimit:
 class TestListConversations:
     async def test_returns_list(self, client: AsyncClient, db_conn: AsyncConnection) -> None:
         """GET /conversations returns a list (possibly empty)."""
-        token = await _login(client, db_conn, "conv_list@test.com")
+        token, _ = await _login(client, db_conn, "conv_list@test.com")
         resp = await client.get(
             "/api/v1/conversations",
             headers={"X-Session-Token": token},
@@ -189,7 +191,7 @@ class TestListConversations:
         self, client: AsyncClient, db_conn: AsyncConnection
     ) -> None:
         """Conversations for other users are not returned."""
-        token = await _login(client, db_conn, "conv_own@test.com")
+        token, _ = await _login(client, db_conn, "conv_own@test.com")
         # Seed a conversation for a different user
         space_id = await _create_space(db_conn, f"sp-{uuid.uuid4()}")
         other_user_id = uuid.uuid4()
@@ -226,7 +228,7 @@ class TestGetConversation:
         """GET /conversations/{id} returns conversation with messages list."""
         from src.modules.platform.tables import t_messages  # noqa: PLC0415
 
-        token = await _login(client, db_conn, "get_conv@test.com")
+        token, _ = await _login(client, db_conn, "get_conv@test.com")
         space_id = await _create_space(db_conn, f"sp2-{uuid.uuid4()}")
 
         # Get our user id
@@ -263,7 +265,7 @@ class TestGetConversation:
         assert len(data["messages"]) >= 1
 
     async def test_404_for_nonexistent(self, client: AsyncClient, db_conn: AsyncConnection) -> None:
-        token = await _login(client, db_conn, "get_conv_404@test.com")
+        token, _ = await _login(client, db_conn, "get_conv_404@test.com")
         resp = await client.get(
             f"/api/v1/conversations/{uuid.uuid4()}",
             headers={"X-Session-Token": token},
@@ -273,7 +275,7 @@ class TestGetConversation:
     async def test_404_for_other_users_conversation(
         self, client: AsyncClient, db_conn: AsyncConnection
     ) -> None:
-        token = await _login(client, db_conn, "get_conv_other@test.com")
+        token, _ = await _login(client, db_conn, "get_conv_other@test.com")
         space_id = await _create_space(db_conn, f"sp3-{uuid.uuid4()}")
 
         other_id = uuid.uuid4()
@@ -304,7 +306,7 @@ class TestFeedback:
         """POST /conversations/{id}/feedback stores the rating in t_feedback."""
         from src.modules.platform.tables import t_messages  # noqa: PLC0415
 
-        token = await _login(client, db_conn, "feedback@test.com")
+        token, csrf = await _login(client, db_conn, "feedback@test.com")
         space_id = await _create_space(db_conn, f"sp4-{uuid.uuid4()}")
 
         user_result = await db_conn.execute(
@@ -329,7 +331,7 @@ class TestFeedback:
         resp = await client.post(
             f"/api/v1/conversations/{conv_id}/feedback",
             json={"rating": 1},
-            headers={"X-Session-Token": token},
+            headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
         )
         assert resp.status_code == 200
         assert resp.json().get("ok") is True
@@ -339,7 +341,7 @@ class TestFeedback:
     ) -> None:
         from src.modules.platform.tables import t_messages  # noqa: PLC0415
 
-        token = await _login(client, db_conn, "feedback2@test.com")
+        token, csrf = await _login(client, db_conn, "feedback2@test.com")
         space_id = await _create_space(db_conn, f"sp5-{uuid.uuid4()}")
 
         user_result = await db_conn.execute(
@@ -365,7 +367,7 @@ class TestFeedback:
         resp1 = await client.post(
             f"/api/v1/conversations/{conv_id}/feedback",
             json={"rating": 1},
-            headers={"X-Session-Token": token},
+            headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
         )
         assert resp1.status_code == 200
 
@@ -373,14 +375,14 @@ class TestFeedback:
         resp2 = await client.post(
             f"/api/v1/conversations/{conv_id}/feedback",
             json={"rating": -1},
-            headers={"X-Session-Token": token},
+            headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
         )
         assert resp2.status_code == 409
 
     async def test_invalid_rating_returns_400(
         self, client: AsyncClient, db_conn: AsyncConnection
     ) -> None:
-        token = await _login(client, db_conn, "feedback3@test.com")
+        token, csrf = await _login(client, db_conn, "feedback3@test.com")
         space_id = await _create_space(db_conn, f"sp6-{uuid.uuid4()}")
 
         user_result = await db_conn.execute(
@@ -398,6 +400,6 @@ class TestFeedback:
         resp = await client.post(
             f"/api/v1/conversations/{conv_id}/feedback",
             json={"rating": 99},
-            headers={"X-Session-Token": token},
+            headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
         )
         assert resp.status_code in (400, 422)
