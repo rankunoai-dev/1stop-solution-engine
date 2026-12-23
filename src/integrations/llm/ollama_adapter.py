@@ -20,6 +20,7 @@ Example::
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -62,11 +63,19 @@ class OllamaAdapter:
 
         self._model = model
         self._base_url = base_url.rstrip("/")
-        self._input_tokens: int = 0
-        self._output_tokens: int = 0
+        # BP-05: isolate token usage per async task/context instead of sharing
+        # mutable instance fields across concurrent streams.
+        self._usage_counts: contextvars.ContextVar[tuple[int, int]] = contextvars.ContextVar(
+            f"ollama_usage_{id(self)}",
+            default=(0, 0),
+        )
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=10.0)  # BP-01: Connection timeout
         )
+
+    async def aclose(self) -> None:
+        """Close the underlying HTTP client and release sockets."""
+        await self._client.aclose()
 
     # ------------------------------------------------------------------
     # Model validation (BP-03)
@@ -86,8 +95,11 @@ class OllamaAdapter:
             response.raise_for_status()
             data = response.json()
             models = data.get("models", [])
-            model_names = [m.get("name", "") for m in models]
-            if self._model not in model_names:
+            model_names = [str(m.get("name", "")) for m in models]
+            candidates = {self._model}
+            if ":" not in self._model:
+                candidates.add(f"{self._model}:latest")
+            if not (candidates & set(model_names)):
                 msg = f"Model '{self._model}' not found. Available: {', '.join(model_names[:5])}"
                 raise IntegrationError("ollama", msg)
         except IntegrationError:
@@ -145,18 +157,22 @@ class OllamaAdapter:
                     except httpx.HTTPStatusError as exc:
                         raise IntegrationError("ollama", str(exc)) from exc
 
-                    last_line_at = asyncio.get_event_loop().time()
+                    # BP-06: enforce a real per-line timeout while awaiting each token
+                    # so a silent mid-stream hang aborts after 10s instead of waiting
+                    # for the full 35s outer timeout.
+                    line_iter = response.aiter_lines().__aiter__()
+                    while True:
+                        try:
+                            async with asyncio.timeout(10):
+                                line = await anext(line_iter)
+                        except StopAsyncIteration:
+                            break
+                        except TimeoutError as exc:
+                            msg = "No token received for 10s; stream timeout"
+                            raise IntegrationError("ollama", msg) from exc
 
-                    async for line in response.aiter_lines():
                         if not line:
                             continue
-
-                        # BP-06: Per-line timeout (10s without a token)
-                        now = asyncio.get_event_loop().time()
-                        if now - last_line_at > 10:
-                            msg = "No token received for 10s; stream timeout"
-                            raise IntegrationError("ollama", msg)
-                        last_line_at = now
 
                         try:
                             chunk: dict[str, Any] = json.loads(line)
@@ -164,8 +180,12 @@ class OllamaAdapter:
                             raise IntegrationError("ollama", f"JSON decode error: {exc}") from exc
 
                         if chunk.get("done"):
-                            self._input_tokens = int(chunk.get("prompt_eval_count") or 0)
-                            self._output_tokens = int(chunk.get("eval_count") or 0)
+                            self._usage_counts.set(
+                                (
+                                    int(chunk.get("prompt_eval_count") or 0),
+                                    int(chunk.get("eval_count") or 0),
+                                )
+                            )
                         else:
                             content = str((chunk.get("message") or {}).get("content") or "")
                             yield Delta(text=content)
@@ -186,9 +206,8 @@ class OllamaAdapter:
         via ``get_usage()`` after the stream completes.
 
         **BP-04 WARNING:** This heuristic is 20–40% inaccurate on code/JSON/CJK
-        content. Spend guard applies a 50% safety buffer to compensate.
-        Consider implementing exact tokenization via Ollama or Hugging Face
-        tokenizers in future iterations.
+        content. Consider exact tokenization via Ollama or a dedicated tokenizer
+        for paid providers where reservation accuracy matters.
 
         Args:
             messages: Messages whose combined token count to estimate.
@@ -208,8 +227,9 @@ class OllamaAdapter:
         Returns:
             Usage with token counts and zero cost.
         """
+        input_tokens, output_tokens = self._usage_counts.get()
         return Usage(
-            input_tokens=self._input_tokens,
-            output_tokens=self._output_tokens,
-            cost_usd=cost_usd("ollama", self._model, self._input_tokens, self._output_tokens),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cost_usd("ollama", self._model, input_tokens, output_tokens),
         )

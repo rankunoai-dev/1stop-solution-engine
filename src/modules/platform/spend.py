@@ -169,6 +169,7 @@ class PersistedSpendGuard:
         status: str = "ok",
         trace_id: str | None = None,
         conversation_id: uuid.UUID | None = None,
+        session_id: uuid.UUID | None = None,
         error: str | None = None,
     ) -> uuid.UUID:
         """Insert a row into ``llm_calls`` and return its id.
@@ -190,6 +191,7 @@ class PersistedSpendGuard:
             status: ``"ok"`` (default) or ``"error"``.
             trace_id: Optional correlation id for distributed tracing.
             conversation_id: UUID of the associated conversation, if any.
+            session_id: UUID of the authenticated session, if any.
             error: Error message when ``status="error"``.
         """
         row_id = uuid.uuid4()
@@ -207,6 +209,7 @@ class PersistedSpendGuard:
                 status=status,
                 trace_id=trace_id,
                 conversation_id=conversation_id,
+                session_id=session_id,
                 error=error,
             )
         )

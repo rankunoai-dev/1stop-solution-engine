@@ -14,6 +14,8 @@ Ten-step pipeline:
 
 from __future__ import annotations
 
+import asyncio
+import html
 import logging
 import uuid
 from collections.abc import AsyncGenerator
@@ -67,6 +69,7 @@ _logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 ABSTAIN_THRESHOLD: float = 0.005
+MIN_COSINE_SIMILARITY: float = 0.35
 MAX_CONTEXT_CHUNKS: int = 8
 MAX_HISTORY_TURNS: int = 3
 MAX_OUTPUT_TOKENS: int = 600
@@ -140,6 +143,8 @@ async def _get_or_create_conversation(
     conversation_id: uuid.UUID | None,
     user_id: uuid.UUID,
     space_id: uuid.UUID,
+    *,
+    host_tool_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """Return an existing conversation UUID or create a new one.
 
@@ -151,6 +156,7 @@ async def _get_or_create_conversation(
         conversation_id: Existing conversation UUID from the client, or None.
         user_id: UUID of the authenticated user.
         space_id: UUID of the knowledge space.
+        host_tool_id: Optional scoped tool UUID recorded on new conversations.
 
     Returns:
         UUID of the resolved or newly created conversation.
@@ -173,6 +179,7 @@ async def _get_or_create_conversation(
             space_id=space_id,
             user_id=user_id,
             channel="web",
+            host_tool_id=host_tool_id,
         )
     )
     return new_id
@@ -249,14 +256,24 @@ def _build_doc_user_message(
     """
     parts: list[str] = []
     for i, chunk in enumerate(chunks, start=1):
-        tool_name = tool_names.get(chunk.tool_id, str(chunk.tool_id))
-        date_attr = f' date="{chunk.doc_date}"' if chunk.doc_date is not None else ""
-        section = " > ".join(chunk.heading_path) if chunk.heading_path else ""
-        parts.append(
-            f'<doc id="{i}" tool="{tool_name}" path="{chunk.path}"'
-            f' section="{section}"{date_attr}>\n{chunk.text}\n</doc>'
+        tool_name = html.escape(tool_names.get(chunk.tool_id, str(chunk.tool_id)), quote=True)
+        path_attr = html.escape(chunk.path, quote=True)
+        date_attr = (
+            f' date="{html.escape(str(chunk.doc_date), quote=True)}"'
+            if chunk.doc_date is not None
+            else ""
         )
-    parts.append(f"<question>{question}</question>")
+        section = html.escape(
+            " > ".join(chunk.heading_path) if chunk.heading_path else "", quote=True
+        )
+        # Escape angle brackets in untrusted doc text so </doc>/<question> cannot break out.
+        safe_text = html.escape(chunk.text, quote=False)
+        parts.append(
+            f'<doc id="{i}" tool="{tool_name}" path="{path_attr}"'
+            f' section="{section}"{date_attr}>\n{safe_text}\n</doc>'
+        )
+    safe_question = html.escape(question, quote=False)
+    parts.append(f"<question>{safe_question}</question>")
     return "\n\n".join(parts)
 
 
@@ -294,26 +311,14 @@ async def _persist_turn(
     output_tokens: int,
     cost: Decimal,
     cited_chunks: list[ScoredChunk],
+    cited_labels: list[int] | None = None,
 ) -> uuid.UUID:
     """Persist both messages for a turn and their citations.
 
-    Inserts a user message row, an assistant message row, one citation row per
-    cited chunk, and updates ``conversations.last_message_at``.
-
-    Args:
-        conn: Active async database connection.
-        conversation_id: UUID of the conversation this turn belongs to.
-        user_content: The user's raw question text.
-        assistant_content: The final (post-checked) assistant reply.
-        abstained: Whether the assistant returned a 'cannot answer' response.
-        cache_hit: Whether the answer was served from cache.
-        input_tokens: Prompt tokens consumed.
-        output_tokens: Completion tokens generated.
-        cost: Actual cost in USD.
-        cited_chunks: Chunks cited in the response (for citation rows).
-
-    Returns:
-        UUID of the newly inserted assistant message row.
+    Inserts a user message row, an assistant message row (with
+    ``clock_timestamp()`` so ordering within a single transaction is
+    deterministic), one citation row per cited chunk preserving the original
+    ``[n]`` label, and updates ``conversations.last_message_at``.
     """
     user_msg_id = uuid.uuid4()
     await conn.execute(
@@ -327,6 +332,7 @@ async def _persist_turn(
             input_tokens=None,
             output_tokens=None,
             cost_usd=None,
+            created_at=sa.text("clock_timestamp()"),
         )
     )
 
@@ -342,15 +348,21 @@ async def _persist_turn(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost_usd=cost,
+            created_at=sa.text("clock_timestamp()"),
         )
     )
 
-    for idx, chunk in enumerate(cited_chunks, start=1):
+    labels = (
+        cited_labels
+        if cited_labels is not None and len(cited_labels) == len(cited_chunks)
+        else list(range(1, len(cited_chunks) + 1))
+    )
+    for label, chunk in zip(labels, cited_chunks, strict=True):
         await conn.execute(
             sa.insert(t_citations).values(
                 message_id=assistant_msg_id,
                 chunk_id=chunk.chunk_id,
-                citation_index=idx,
+                citation_index=label,
             )
         )
 
@@ -377,6 +389,9 @@ async def answer_stream(
     space_id: uuid.UUID | None = None,
     *,
     settings: OneStopSettings | None = None,
+    session_id: uuid.UUID | None = None,
+    is_admin: bool = False,
+    release_lock_before_stream: bool = False,
 ) -> AsyncGenerator[str, None]:
     r"""Stream SSE-encoded events for one answer-pipeline request.
 
@@ -403,6 +418,10 @@ async def answer_stream(
         user_id: UUID of the authenticated user.
         space_id: UUID of the knowledge space; ``None`` → look up ``internal``.
         settings: Application settings; defaults to the process singleton.
+        session_id: Optional authenticated session UUID for spend attribution.
+        is_admin: Whether the caller may retrieve restricted documents.
+        release_lock_before_stream: Commit after spend reservation so the
+            advisory lock is released before streaming begins.
 
     Yields:
         SSE-encoded event strings.
@@ -422,13 +441,18 @@ async def answer_stream(
 
         # Get or create conversation
         conversation_uuid = await _get_or_create_conversation(
-            conn, conversation_id_in, user_id, space_id
+            conn,
+            conversation_id_in,
+            user_id,
+            space_id,
+            host_tool_id=scope_tool_id,
         )
         conversation_id_str = str(conversation_uuid)
 
-        # Step 3: cache lookup
+        # Step 3: cache lookup (skip global cache on follow-up turns in an existing conversation)
         cache_key = build_cache_key(space_id, message, scope_tool_id)
-        cached = await cache_lookup(conn, cache_key)
+        use_cache = conversation_id_in is None
+        cached = await cache_lookup(conn, cache_key) if use_cache else None
         if cached is not None:
             yield encode_sse(TokenEvent(text=cached, conversation_id=conversation_id_str))
             assistant_msg_id = await _persist_turn(
@@ -443,6 +467,8 @@ async def answer_stream(
                 cost=Decimal("0"),
                 cited_chunks=[],
             )
+            if release_lock_before_stream:
+                await conn.commit()
             yield encode_sse(
                 DoneEvent(
                     conversation_id=conversation_id_str,
@@ -456,9 +482,9 @@ async def answer_stream(
             )
             return
 
-        # Step 4: embed query, retrieve, rank
+        # Step 4: embed query off the event loop, retrieve, rank
         embedder = _get_embedder(settings)
-        vectors = embedder.embed([message])
+        vectors = await asyncio.to_thread(embedder.embed, [message])
         query_vector = vectors[0]
 
         matches = await hybrid_search(
@@ -469,7 +495,8 @@ async def answer_stream(
                 query_vector=query_vector,
                 tool_id=scope_tool_id,
                 include_catalog=True,
-                can_see_restricted=False,
+                can_see_restricted=is_admin,
+                min_cosine_similarity=MIN_COSINE_SIMILARITY,
             ),
         )
 
@@ -510,6 +537,8 @@ async def answer_stream(
                 cost=Decimal("0"),
                 cited_chunks=[],
             )
+            if release_lock_before_stream:
+                await conn.commit()
             yield encode_sse(
                 AbstainEvent(
                     reason="no_relevant_sources",
@@ -525,145 +554,193 @@ async def answer_stream(
             )
             return
 
-        # Step 6: reserve spend
+        # Step 6: reserve spend (and release advisory lock before streaming!)
         provider = _build_provider(settings)
-        guard = PersistedSpendGuard.from_settings(settings)
-
-        system_prompt = _load_prompt("answer_v1.md")
-        persona_prompt = _load_prompt("persona_web_v1.md")
-        history = await _load_history(conn, conversation_uuid)
-        doc_user_msg = _build_doc_user_message(context_chunks, tool_names, message)
-
-        llm_messages: list[Message] = [
-            Message(role="system", content=f"{persona_prompt}\n\n{system_prompt}"),
-            *history,
-            Message(role="user", content=doc_user_msg),
-        ]
-
-        cost_est = cost_usd(
-            str(settings.llm_provider),
-            settings.llm_model or "llama3.2",
-            await provider.count_tokens(llm_messages),
-            MAX_OUTPUT_TOKENS,
-        )
-
         try:
-            await guard.reserve(conn, cost_est)
-        except CapExceededError as exc:
-            scope_map = {
-                "day_cap": "day",
-                "month_cap": "month",
-                "kill_switch": "kill_switch",
-            }
-            scope = scope_map.get(exc.reason, "day")
-            yield encode_sse(CapReachedEvent(scope=scope, conversation_id=conversation_id_str))
-            return
+            guard = PersistedSpendGuard.from_settings(settings)
 
-        # Step 7: emit answering status
-        yield encode_sse(StatusEvent(state="answering", conversation_id=conversation_id_str))
+            system_prompt = _load_prompt("answer_v1.md")
+            persona_prompt = _load_prompt("persona_web_v1.md")
+            history = await _load_history(conn, conversation_uuid)
+            doc_user_msg = _build_doc_user_message(context_chunks, tool_names, message)
 
-        # Step 8: stream tokens, detect citations
-        full_text = ""
-        all_seen_labels: set[int] = set()
-        emitted_labels: set[int] = set()
-        usage = Usage(input_tokens=0, output_tokens=0, cost_usd=Decimal("0"))
+            llm_messages: list[Message] = [
+                Message(role="system", content=f"{persona_prompt}\n\n{system_prompt}"),
+                *history,
+                Message(role="user", content=doc_user_msg),
+            ]
 
-        try:
-            async for delta in provider.stream(
-                llm_messages,
-                max_tokens=MAX_OUTPUT_TOKENS,
-                temperature=TEMPERATURE,
-            ):
-                full_text += delta.text
-                yield encode_sse(TokenEvent(text=delta.text, conversation_id=conversation_id_str))
+            cost_est = cost_usd(
+                str(settings.llm_provider),
+                settings.llm_model or "llama3.2",
+                await provider.count_tokens(llm_messages),
+                MAX_OUTPUT_TOKENS,
+            )
 
-                # Detect newly completed [n] patterns
-                new_labels = set(parse_citation_labels(full_text))
-                for label in sorted(new_labels - emitted_labels):
-                    all_seen_labels.add(label)
-                    if 1 <= label <= len(context_chunks):
-                        chunk = context_chunks[label - 1]
-                        tool_name = tool_names.get(chunk.tool_id, str(chunk.tool_id))
-                        yield encode_sse(
-                            CitationEvent(
-                                label=label,
-                                chunk_id=str(chunk.chunk_id),
-                                tool=tool_name,
-                                title=chunk.title or "",
-                                path=chunk.path,
-                                heading_path=chunk.heading_path,
-                                doc_date=str(chunk.doc_date) if chunk.doc_date else None,
-                                conversation_id=conversation_id_str,
+            try:
+                await guard.reserve(conn, cost_est)
+            except CapExceededError as exc:
+                if release_lock_before_stream:
+                    await conn.commit()
+                scope_map = {
+                    "day_cap": "day",
+                    "month_cap": "month",
+                    "kill_switch": "kill_switch",
+                }
+                scope = scope_map.get(exc.reason, "day")
+                yield encode_sse(CapReachedEvent(scope=scope, conversation_id=conversation_id_str))
+                yield encode_sse(
+                    DoneEvent(
+                        conversation_id=conversation_id_str,
+                        message_id="",
+                        abstained=False,
+                        cache_hit=False,
+                    )
+                )
+                return
+
+            if release_lock_before_stream:
+                # Commit now so pg_advisory_xact_lock is released immediately
+                # before the multi-second LLM stream begins.
+                await conn.commit()
+
+            # Step 7: emit answering status
+            yield encode_sse(StatusEvent(state="answering", conversation_id=conversation_id_str))
+
+            # Step 8: stream tokens, detect citations
+            full_text = ""
+            all_seen_labels: set[int] = set()
+            emitted_labels: set[int] = set()
+            usage = Usage(input_tokens=0, output_tokens=0, cost_usd=Decimal("0"))
+
+            try:
+                async for delta in provider.stream(
+                    llm_messages,
+                    max_tokens=MAX_OUTPUT_TOKENS,
+                    temperature=TEMPERATURE,
+                ):
+                    full_text += delta.text
+                    yield encode_sse(
+                        TokenEvent(text=delta.text, conversation_id=conversation_id_str)
+                    )
+
+                    # Detect newly completed [n] patterns
+                    new_labels = set(parse_citation_labels(full_text))
+                    for label in sorted(new_labels - emitted_labels):
+                        all_seen_labels.add(label)
+                        if 1 <= label <= len(context_chunks):
+                            chunk = context_chunks[label - 1]
+                            tool_name = tool_names.get(chunk.tool_id, str(chunk.tool_id))
+                            yield encode_sse(
+                                CitationEvent(
+                                    label=label,
+                                    chunk_id=str(chunk.chunk_id),
+                                    tool=tool_name,
+                                    title=chunk.title or "",
+                                    path=chunk.path,
+                                    heading_path=chunk.heading_path,
+                                    doc_date=str(chunk.doc_date) if chunk.doc_date else None,
+                                    conversation_id=conversation_id_str,
+                                )
                             )
-                        )
-                    emitted_labels.add(label)
+                        emitted_labels.add(label)
 
-            usage = await provider.get_usage()
+                usage = await provider.get_usage()
 
-            await guard.record(
+                await guard.record(
+                    conn,
+                    purpose="answer",
+                    provider=str(settings.llm_provider),
+                    model=settings.llm_model or "llama3.2",
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    cost=usage.cost_usd,
+                    conversation_id=conversation_uuid,
+                    session_id=session_id,
+                )
+
+            except Exception as exc:
+                _logger.exception(
+                    "Error during LLM streaming for conversation %s", conversation_id_str
+                )
+                try:
+                    await guard.record(
+                        conn,
+                        purpose="answer",
+                        provider=str(settings.llm_provider),
+                        model=settings.llm_model or "llama3.2",
+                        input_tokens=0,
+                        output_tokens=0,
+                        cost=Decimal("0"),
+                        status="failed",
+                        conversation_id=conversation_uuid,
+                        session_id=session_id,
+                        error=str(exc)[:500],
+                    )
+                    if release_lock_before_stream:
+                        await conn.commit()
+                except Exception:
+                    _logger.exception("Failed to record LLM failure row")
+                yield encode_sse(
+                    ErrorEvent(
+                        code="internal_error",
+                        detail="LLM streaming failed.",
+                        conversation_id=conversation_id_str,
+                    )
+                )
+                return
+
+            # Step 9: post-check
+            valid_labels = {n for n in all_seen_labels if 1 <= n <= len(context_chunks)}
+            sorted_valid_labels = sorted(valid_labels)
+            final_text = strip_unknown_citations(full_text, valid_labels)
+            abstained = detect_abstain(final_text)
+
+            # Preserve the actual [n] labels when storing citations.
+            cited_chunks = [context_chunks[n - 1] for n in sorted_valid_labels]
+
+            # Step 10: persist, maybe cache, emit done
+            assistant_msg_id = await _persist_turn(
                 conn,
-                purpose="answer",
-                provider=str(settings.llm_provider),
-                model=settings.llm_model or "llama3.2",
+                conversation_uuid,
+                message,
+                final_text,
+                abstained=abstained,
+                cache_hit=False,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
                 cost=usage.cost_usd,
-                conversation_id=conversation_uuid,
+                cited_chunks=cited_chunks,
+                cited_labels=sorted_valid_labels,
             )
 
-        except Exception:
-            _logger.exception("Error during LLM streaming for conversation %s", conversation_id_str)
+            if use_cache and not history and not abstained and valid_labels:
+                await cache_write(
+                    conn,
+                    space_id,
+                    cache_key,
+                    final_text,
+                    [c.chunk_id for c in cited_chunks],
+                )
+
+            if release_lock_before_stream:
+                await conn.commit()
+
             yield encode_sse(
-                ErrorEvent(
-                    code="internal_error",
-                    detail="LLM streaming failed.",
+                DoneEvent(
                     conversation_id=conversation_id_str,
+                    message_id=str(assistant_msg_id),
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    cost_usd=float(usage.cost_usd),
+                    abstained=abstained,
+                    cache_hit=False,
                 )
             )
-            return
-
-        # Step 9: post-check
-        valid_labels = {n for n in all_seen_labels if 1 <= n <= len(context_chunks)}
-        final_text = strip_unknown_citations(full_text, valid_labels)
-        abstained = detect_abstain(final_text)
-
-        # Determine cited chunks for persistence
-        cited_chunks = [context_chunks[n - 1] for n in sorted(valid_labels)]
-
-        # Step 10: persist, maybe cache, emit done
-        assistant_msg_id = await _persist_turn(
-            conn,
-            conversation_uuid,
-            message,
-            final_text,
-            abstained=abstained,
-            cache_hit=False,
-            input_tokens=usage.input_tokens,
-            output_tokens=usage.output_tokens,
-            cost=usage.cost_usd,
-            cited_chunks=cited_chunks,
-        )
-
-        if not abstained and valid_labels:
-            await cache_write(
-                conn,
-                space_id,
-                cache_key,
-                final_text,
-                [c.chunk_id for c in cited_chunks],
-            )
-
-        yield encode_sse(
-            DoneEvent(
-                conversation_id=conversation_id_str,
-                message_id=str(assistant_msg_id),
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                cost_usd=float(usage.cost_usd),
-                abstained=abstained,
-                cache_hit=False,
-            )
-        )
+        finally:
+            aclose = getattr(provider, "aclose", None)
+            if callable(aclose):
+                await aclose()
 
     except Exception:
         _logger.exception(

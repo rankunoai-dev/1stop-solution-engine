@@ -171,8 +171,12 @@ async def _invalidate_caches(
     conn: AsyncConnection,
     message_ids: list[Any],
 ) -> list[Any]:
-    """Invalidate answer_cache rows whose chunk_ids overlap with neg-feedback citations."""
+    """Invalidate answer_cache rows whose chunk_ids overlap with messages having ≥ 2 negatives."""
     if not message_ids:
+        return []
+    counts = Counter(str(mid) for mid in message_ids)
+    repeated_ids = [mid for mid in dict.fromkeys(message_ids) if counts[str(mid)] >= 2]
+    if not repeated_ids:
         return []
     result = await conn.execute(
         sa.text("""
@@ -185,7 +189,7 @@ async def _invalidate_caches(
                   WHERE ci.message_id = ANY(:msg_ids)
               )
         """),
-        {"msg_ids": message_ids},
+        {"msg_ids": repeated_ids},
     )
     cache_ids = [r[0] for r in result.fetchall()]
     if cache_ids:

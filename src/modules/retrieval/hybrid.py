@@ -50,6 +50,9 @@ class RetrievalParams:
     can_see_restricted: bool = False
     """True for admins; False for staff (restricted chunks are excluded)."""
 
+    min_cosine_similarity: float = 0.0
+    """Minimum cosine similarity required for vector hits (default 0.0 preserves eval)."""
+
 
 @dataclass
 class ChunkMatch:
@@ -97,6 +100,7 @@ vec AS (
     AND c.is_active
     AND (NOT c.restricted OR :can_see_restricted)
     AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
+    AND (c.embedding <=> p.qvec) <= (1.0 - :min_cosine_sim)
   ORDER BY c.embedding <=> p.qvec
   LIMIT 40
 ),
@@ -204,6 +208,7 @@ async def hybrid_search(conn: AsyncConnection, params: RetrievalParams) -> list[
         "can_see_restricted": params.can_see_restricted,
         "tool_id": str(params.tool_id) if params.tool_id is not None else None,
         "include_catalog": params.include_catalog,
+        "min_cosine_sim": params.min_cosine_similarity,
     }
     result = await conn.execute(sa.text(_HYBRID_SQL), bind)
     rows = result.mappings().fetchall()

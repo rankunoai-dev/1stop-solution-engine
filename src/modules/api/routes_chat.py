@@ -22,11 +22,12 @@ POST /api/v1/chat is limited to 20 requests per 60 seconds per user.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import AsyncGenerator
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -34,12 +35,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from src.modules.api.deps import current_user, get_db_conn
 from src.modules.assistant.answer import answer_stream
 from src.modules.platform.auth import UserRow
+from src.modules.platform.db import get_engine
 from src.modules.platform.rate_limit import check_and_increment
 from src.modules.platform.tables import (
     t_citations,
     t_conversations,
     t_feedback,
     t_messages,
+    t_sessions,
 )
 
 __all__ = ["router_chat", "router_conversations"]
@@ -88,45 +91,60 @@ class FeedbackRequest(BaseModel):
 @router_chat.post("/chat")
 async def chat(
     request: ChatRequest,
+    http_request: Request,
     user: UserRow = Depends(current_user),
-    conn: AsyncConnection = Depends(get_db_conn),
 ) -> StreamingResponse:
     """Stream an LLM answer for *message* as Server-Sent Events.
 
-    The client should consume the raw ``text/event-stream`` body.  Each
-    event is a JSON object on a ``data:`` line.  The stream ends after a
-    ``done`` or ``error`` event.
-
-    Args:
-        request: Chat input including the user message and optional IDs.
-        user: Authenticated user; injected via ``current_user``.
-        conn: Database connection; shared with the SSE generator.
-
-    Returns:
-        A ``StreamingResponse`` of ``text/event-stream`` events.
+    Uses a dedicated connection committed in short steps so the spend-guard
+    advisory lock is never held across the streaming LLM call.
     """
     from src.modules.assistant.events import ErrorEvent, encode_sse  # noqa: PLC0415
 
-    async def event_generator() -> AsyncGenerator[str, None]:
-        # -- Rate limit --------------------------------------------------------
-        allowed = await check_and_increment(conn, f"chat:{user.id}", 20, 60)
-        if not allowed:
-            yield encode_sse(
-                ErrorEvent(
-                    code="rate_limited",
-                    detail="Too many requests. Please wait.",
-                )
-            )
-            return
+    raw_token = http_request.cookies.get("session") or http_request.headers.get(
+        "X-Session-Token", ""
+    )
 
-        async for event in answer_stream(
-            conn,
-            request.message,
-            request.conversation_id,
-            request.scope_tool_id,
-            user.id,
-        ):
-            yield event
+    async def event_generator() -> AsyncGenerator[str, None]:
+        async with get_engine().connect() as conn:
+            # -- Rate limits (20/min and 200/day per user) ---------------------
+            allowed_min = await check_and_increment(conn, f"chat:{user.id}", 20, 60)
+            allowed_day = (
+                await check_and_increment(conn, f"chat_day:{user.id}", 200, 86_400)
+                if allowed_min
+                else False
+            )
+            await conn.commit()
+            if not allowed_min or not allowed_day:
+                yield encode_sse(
+                    ErrorEvent(
+                        code="rate_limited",
+                        detail="Too many requests. Please wait.",
+                    )
+                )
+                return
+
+            session_id: uuid.UUID | None = None
+            if raw_token:
+                token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+                sess_res = await conn.execute(
+                    sa.select(t_sessions.c.id).where(t_sessions.c.token_hash == token_hash).limit(1)
+                )
+                sess_row = sess_res.scalar_one_or_none()
+                if sess_row is not None:
+                    session_id = uuid.UUID(str(sess_row))  # type: ignore[unreachable]
+
+            async for event in answer_stream(
+                conn,
+                request.message,
+                request.conversation_id,
+                request.scope_tool_id,
+                user.id,
+                session_id=session_id,
+                is_admin=user.role == "admin",
+                release_lock_before_stream=True,
+            ):
+                yield event
 
     return StreamingResponse(
         event_generator(),
@@ -366,7 +384,7 @@ async def submit_feedback(
                     FROM onestop.messages m_user
                     WHERE m_user.conversation_id = :conv_id
                       AND m_user.role = 'user'
-                      AND m_user.created_at < m_asst.created_at
+                      AND m_user.created_at <= m_asst.created_at
                     ORDER BY m_user.created_at DESC
                     LIMIT 1
                 ) AS question_text
