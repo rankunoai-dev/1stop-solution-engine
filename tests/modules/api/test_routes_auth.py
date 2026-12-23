@@ -181,6 +181,7 @@ class TestMe:
         me_resp = await client.get("/api/v1/me", cookies=login_resp.cookies)
         assert me_resp.status_code == 200
         assert me_resp.json()["email"] == email
+        assert me_resp.json()["csrf_token"] == login_resp.json()["csrf_token"]
 
     async def test_me_returns_401_without_session(self, client: AsyncClient):
         resp = await client.get("/api/v1/me")

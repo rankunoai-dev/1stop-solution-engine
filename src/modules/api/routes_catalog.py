@@ -177,6 +177,12 @@ async def update_card(
     _ = admin
     await _require_tool(conn, tool_id)
     await _ensure_card(conn, tool_id)
+    card_row = await review_ops.get_card(conn, tool_id)
+    if card_row is not None and card_row.state != "draft":
+        raise HTTPException(
+            status_code=422,
+            detail=f"Card is in '{card_row.state}' state; must be 'draft' to update",
+        )
     try:
         card = ToolCard.model_validate(body.card)
         evidence = CardFieldEvidence.model_validate(body.evidence)
@@ -203,6 +209,14 @@ async def submit_for_review(
     """Submit the draft card for review."""
     _ = admin
     await _require_tool(conn, tool_id)
+    card_row = await review_ops.get_card(conn, tool_id)
+    if card_row is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    if card_row.state != "draft":
+        raise HTTPException(
+            status_code=422,
+            detail=f"Card is in '{card_row.state}' state; must be 'draft' to submit",
+        )
     await review_ops.submit_for_review(conn, tool_id)
     return {"ok": "submitted"}
 

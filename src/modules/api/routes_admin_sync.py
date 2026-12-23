@@ -69,7 +69,20 @@ async def list_sync_status(
             t_sources.c.last_synced_at,
         ).order_by(t_sources.c.created_at)
     )
-    return [dict(row._mapping) for row in result]
+    return [
+        {
+            "id": row._mapping["id"],
+            "kind": row._mapping["kind"],
+            "status": row._mapping["status"],
+            "last_revision": row._mapping["last_revision"],
+            "last_synced_at": (
+                row._mapping["last_synced_at"].isoformat()
+                if row._mapping["last_synced_at"] is not None
+                else None
+            ),
+        }
+        for row in result
+    ]
 
 
 @router_admin_sync.post(
