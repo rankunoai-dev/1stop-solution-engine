@@ -203,3 +203,84 @@ class TestWorkerLoopIntegration:
         async with test_engine.connect() as conn:
             payload = await conn.execute(sa.select(t_jobs.c.payload).where(t_jobs.c.id == job_id))
             assert payload.scalar_one() == {"email": "a@b.c"}
+
+    async def test_running_job_is_visible_and_does_not_block_others(
+        self, test_engine: AsyncEngine
+    ) -> None:
+        """A second sync request used to wait until the running sync had finished."""
+        from src.modules.ingestion.sync import (  # noqa: PLC0415
+            SYNC_SOURCE_KIND,
+            enqueue_sync_source,
+        )
+
+        source_id = uuid.uuid4()
+        async with test_engine.begin() as conn:
+            job_id = await enqueue_sync_source(conn, source_id)
+        seen: list[object] = []
+
+        async def _handler(_job: ClaimedJob) -> None:
+            async with test_engine.begin() as conn:
+                await conn.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+                status = await conn.execute(sa.select(t_jobs.c.status).where(t_jobs.c.id == job_id))
+                seen.append(status.scalar_one())
+                seen.append(await enqueue_sync_source(conn, source_id))
+
+        register(SYNC_SOURCE_KIND, _handler)
+        loop = WorkerLoop([SYNC_SOURCE_KIND], run_scheduler=False, engine=test_engine)
+        assert await loop.run_once() is True
+        assert seen == ["running", job_id]
+        async with test_engine.begin() as conn:
+            await conn.execute(sa.delete(t_jobs).where(t_jobs.c.id == job_id))
+
+    async def test_shutdown_puts_the_job_back(self, test_engine: AsyncEngine) -> None:
+        job_id = uuid.uuid4()
+        async with test_engine.begin() as conn:
+            await conn.execute(
+                sa.insert(t_jobs).values(id=job_id, kind="test.worker.stop", payload={})
+            )
+        started = asyncio.Event()
+
+        async def _handler(_job: ClaimedJob) -> None:
+            started.set()
+            await asyncio.sleep(30)
+
+        register("test.worker.stop", _handler)
+        loop = WorkerLoop(["test.worker.stop"], run_scheduler=False, engine=test_engine)
+        task = asyncio.create_task(loop.run_once())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        async with test_engine.begin() as conn:
+            row = await conn.execute(
+                sa.select(t_jobs.c.status, t_jobs.c.attempts).where(t_jobs.c.id == job_id)
+            )
+            assert tuple(row.one()) == ("queued", 0)
+            await conn.execute(sa.delete(t_jobs).where(t_jobs.c.id == job_id))
+
+    async def test_lock_is_renewed_during_a_long_job(self, test_engine: AsyncEngine) -> None:
+        job_id = uuid.uuid4()
+        async with test_engine.begin() as conn:
+            await conn.execute(
+                sa.insert(t_jobs).values(id=job_id, kind="test.worker.long", payload={})
+            )
+        runs: list[uuid.UUID] = []
+
+        async def _handler(job: ClaimedJob) -> None:
+            runs.append(job.id)
+            await asyncio.sleep(2.5)
+
+        register("test.worker.long", _handler)
+        first, second = (
+            WorkerLoop(
+                ["test.worker.long"], lock_expiry_s=1, run_scheduler=False, engine=test_engine
+            )
+            for _ in range(2)
+        )
+        task = asyncio.create_task(first.run_once())
+        await asyncio.sleep(2)
+        assert await second.run_once() is False
+        await task
+        assert runs == [job_id]
+        async with test_engine.begin() as conn:
+            await conn.execute(sa.delete(t_jobs).where(t_jobs.c.id == job_id))

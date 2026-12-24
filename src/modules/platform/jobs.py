@@ -53,6 +53,8 @@ __all__ = [
     "fail",
     "register",
     "registered_kinds",
+    "release",
+    "renew_lock",
 ]
 
 _BACKOFF_BASE_S: int = 60
@@ -215,6 +217,36 @@ async def complete(conn: AsyncConnection, job_id: uuid.UUID) -> None:
             finished_at=sa.text("now()"),
             # A login code must not stay readable once its email has gone out.
             payload=t_jobs.c.payload.op("-")("code"),
+        )
+    )
+
+
+async def renew_lock(conn: AsyncConnection, job_id: uuid.UUID, worker_id: str) -> None:
+    """Restart the lock timer of a job that *worker_id* is still running."""
+    await conn.execute(
+        sa.update(t_jobs)
+        .where(
+            t_jobs.c.id == job_id,
+            t_jobs.c.status == "running",
+            t_jobs.c.locked_by == worker_id,
+        )
+        .values(locked_at=sa.text("now()"))
+    )
+
+
+async def release(conn: AsyncConnection, job_id: uuid.UUID) -> None:
+    """Put a job that was interrupted by a shutdown back in the queue.
+
+    The interrupted attempt does not count.
+    """
+    await conn.execute(
+        sa.update(t_jobs)
+        .where(t_jobs.c.id == job_id, t_jobs.c.status == "running")
+        .values(
+            status="queued",
+            attempts=sa.func.greatest(t_jobs.c.attempts - 1, 0),
+            locked_by=None,
+            locked_at=None,
         )
     )
 
