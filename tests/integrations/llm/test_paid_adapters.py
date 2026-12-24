@@ -154,3 +154,27 @@ def test_anthropic_request_has_no_temperature() -> None:
         [Message(role="user", content="hi")], max_tokens=10
     )
     assert "temperature" not in payload
+
+
+class TestApiErrors:
+    @respx.mock
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            (
+                '{"error": {"message": "Your credit balance is too low"}}',
+                "credit balance is too low",
+            ),
+            ("<html>gateway</html>", "HTTP 400: Bad Request"),
+        ],
+    )
+    async def test_provider_reason_is_reported(self, body: str, expected: str) -> None:
+        respx.post(url__startswith=ANTHROPIC_BASE_URL).mock(httpx.Response(400, text=body))
+        respx.post(url__startswith=GEMINI_BASE_URL).mock(httpx.Response(400, text=body))
+        for adapter in (
+            AnthropicAdapter(api_key="k", model="claude-haiku-4-5"),
+            GeminiAdapter(api_key="k", model="gemini-3.5-flash-lite"),
+        ):
+            with pytest.raises(IntegrationError, match=expected):
+                async for _ in adapter.stream([Message(role="user", content="hi")]):
+                    pass

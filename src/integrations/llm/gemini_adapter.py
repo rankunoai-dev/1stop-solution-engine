@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from src.core.errors import IntegrationError
+from src.integrations.llm._errors import raise_for_api_error
 from src.integrations.llm.base import Delta, Message, Usage
 from src.integrations.llm.pricing import cost_usd
 
@@ -96,7 +97,7 @@ class GeminiAdapter:
             async with self._client.stream(
                 "POST", url, params=params, headers=headers, json=payload
             ) as resp:
-                resp.raise_for_status()
+                await raise_for_api_error("gemini", resp)
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):
                         continue
