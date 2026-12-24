@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { NavBar } from '../../components/NavBar'
 import { api, ApiError } from '../../api/client'
-import type { CardDetail, HandoverState } from '../../api/types'
+import type { CardDetail } from '../../api/types'
 
 const CARD_FIELDS = [
   { key: 'problem', label: 'Problem' },
