@@ -181,7 +181,7 @@ class TestPrefetchAndOffTransactionSync:
                 events.append("tx_exit")
                 return False
 
-        async def fake_sync_source(conn, sid, prov, emb):
+        async def fake_sync_source(conn, sid, prov, emb, **_kwargs):
             events.append("sync_source")
             assert prov is fake_prefetched
             return fake_result
