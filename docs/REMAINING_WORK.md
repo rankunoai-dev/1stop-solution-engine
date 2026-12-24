@@ -1,0 +1,106 @@
+# 1Stop: Remaining Work
+
+| | |
+| --- | --- |
+| **Prepared by** | Aadish Sonawane |
+| **Date** | 24 December 2026 |
+| **Applies to** | `aadish/all-fixes-combined` |
+
+This document lists what is not built, not connected, not good enough yet, or not tested. The finished work is in [FIXES_BY_BRANCH.md](FIXES_BY_BRANCH.md).
+
+## 1. Most important first
+
+| # | Item | Why it matters | Section |
+| --- | --- | --- | --- |
+| 1 | Sending a real login email has never been tested | Nobody can log in without it | 5 |
+| 2 | No page to add a GitHub repository or import the tool list | Today both need direct work in the database | 2.1, 2.2 |
+| 3 | Google Drive download is not built | The tool list cannot update itself | 2.1 |
+| 4 | Private GitHub repositories are untested | Company repositories are usually private | 2.2 |
+| 5 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
+| 6 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
+
+## 2. Google Drive and GitHub
+
+### 2.1 Google Drive and the tool list
+
+**What works.** Given CSV content, the app creates and updates tools and their GitHub sources.
+
+**What is missing**
+- **Download.** Nothing connects to Google Drive. It needs:
+  1. a Google service account, with the sheet shared to it
+  2. settings for the key and the file id
+  3. code that downloads the sheet as CSV
+  4. the exact column names of the real sheet, to check them against the importer
+- **Schedule.** No weekly import is set up.
+- **Upload page.** There is no page or API endpoint to upload a CSV file by hand.
+- **The `onestop sync-now` command.** It starts an import without any data, so the job always fails.
+- **File types.** Excel files cannot be read, only CSV content.
+- **Documents in Drive.** Only the tool list was planned for this step. Google Docs and PDFs are not indexed.
+
+### 2.2 GitHub
+
+**What works.** A public repository was synced for real, without a token. New, changed and deleted files are recognised.
+
+**What is missing**
+- **Sources page.** No page or API endpoint adds, changes or removes a repository. A source comes only from the CSV import or the database.
+- **"Sync now" button.** The API endpoint exists, but no page in the web app uses it.
+- **Private repositories.** The code for a token is there, but it was never tried with a real token and a private repository.
+- **Updates.** Syncs run once a week or on request. A push to GitHub does not start one.
+- **Request limit.** Without a token, GitHub allows 60 requests an hour, about one per file.
+- **Large repositories.** Files over 1 MB are skipped. After 20 MB in total, counting images too, the remaining files are left out with only a log message. If those files were indexed before, they are treated as deleted.
+- **Renamed files.** They count as a deleted file plus a new one, so their ratings start again.
+
+## 3. Other parts that are not built or not connected
+
+| Item | State today |
+| --- | --- |
+| Automatic drafting of tool cards by AI | The code exists, but nothing calls it. Cards are filled in by hand. |
+| Reading a tool's details from its repository (manifest) | The code exists, but nothing calls it. |
+| Review links for card owners | Links can be created and checked in code. No page or email uses them. |
+| Email when a file is put in quarantine | Not built. Admins must open the Quarantine page. |
+| Accepting a false alarm in quarantine | "Resolve" only closes the entry. The file stays out, and is flagged again at the next sync, until the text itself changes. |
+| Form to change spending caps | API only |
+| Page to read user feedback | API only |
+| Error reports to Sentry | `SENTRY_DSN` can be set, but no code uses it. |
+| Weekly database backup | Planned in `ARCHITECTURE.md`, but not built. |
+| Permanent deletion of documents | Deleted documents are hidden from search, but their text stays in the database. |
+| Last steps of the R1 plan | The security review document (`STEP5_R1.md`), the update of README and `ARCHITECTURE.md`, and the check of the R1 exit criteria are not done. |
+| R2 features, such as the widget inside other tools | Not started. They were not part of this work. |
+
+## 4. Chat quality
+
+A test of the running app covered 42 questions and actions on two small public repositories, with Google Gemini. The result was 34 passed, 6 partly passed and 2 failed.
+
+| Problem | Example | Suggested fix |
+| --- | --- | --- |
+| **Follow-up questions search badly.** Only the new message is used for the search. | "And on production?" failed. | Add the previous question to the search text. |
+| **Outdated documents are trusted.** | An answer said 10 results, as the old document did. | Correct the document, or give newer documents priority. |
+| **"Filter by tool" is only a preference.** | Answers can still use other tools. This is the current design. | Decide if it should be a strict filter. |
+| **No automatic retry.** | When the AI provider is busy, the user sees an error. | Retry once or twice after a short wait. |
+| **Very long questions give the wrong message.** | Over 4,000 characters shows "Connection error". | Say that the question is too long. |
+| **The relevance limit is probably too low (0.35).** | Unrelated questions scored up to 0.54, a relevant one 0.79. | Set it with a larger set of real questions. |
+| **Bullet points are shown as `*`.** | Answers with lists | Support lists in the chat page. |
+| **Cut-off or blocked answers have no notice.** | The model stops at its length limit or refuses. | Show a short message. |
+| **Reloading during an answer loses it.** | The question is not saved, and an empty chat stays in the history. | Save the question first. |
+| **A failed AI call is recorded as free.** | The provider may still charge for part of it. | Keep the estimated cost. |
+
+## 5. Not tested yet
+
+| Item | What was checked instead |
+| --- | --- |
+| Sending a real email (login codes and alerts) | The sending code, with a stand-in mail server. In the live test, codes were read from the database. |
+| Answers from Anthropic | The request reached the service, but the account had no credit. |
+| Railway, and the Supabase connection pooler | Docker on a laptop, with its own Postgres |
+| Load with a real AI model or on the real server | 100 users at once on a laptop, with a stand-in AI model |
+| Large repositories | The largest real sync had 4 documents. |
+| Hiding restricted documents from staff in the running app | Automated tests only |
+| Attempts to trick the AI through text in documents (prompt injection) | The text is escaped, and the security tests cover 18 small cases. None uses a real model. |
+| Answer quality on RankUno's own documents | Two small public repositories |
+| The search quality goal of the plan (the right document in the first 5 results for 90% of questions) | CI only requires 60%, on a small set of made-up documents |
+
+## 6. Known limits
+
+- **Database connections.** The app opens at most 15. A chat no longer holds one while the AI writes, so this is not a limit on the number of open chats. If all 15 are busy, a request waits up to 30 seconds and then fails.
+- **One question at a time at the spending check.** Questions pass it one after another, so that the cap holds. The check is short, but it adds to the waiting time when many people ask at once.
+- **Jobs run one at a time.** Several repository syncs wait for each other. Emails have their own queue.
+- **After a crash,** an interrupted job starts again after up to 15 minutes. After a normal restart it starts again at once.
