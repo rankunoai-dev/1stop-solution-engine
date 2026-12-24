@@ -235,13 +235,14 @@ class TestReadFile:
             respx.get(_contents_url("missing.md")).mock(return_value=httpx.Response(404))
             assert provider.read_file("missing.md") is None
 
-    def test_returns_none_for_403_logs_warning(self, provider: GitHubContentProvider) -> None:
+    def test_403_raises_instead_of_looking_deleted(self, provider: GitHubContentProvider) -> None:
         with respx.mock:
             self._setup_commits()
             respx.get(_contents_url("restricted.md")).mock(
                 return_value=httpx.Response(403, text="Forbidden")
             )
-            assert provider.read_file("restricted.md") is None
+            with pytest.raises(IntegrationError, match="forbidden"):
+                provider.read_file("restricted.md")
 
     def test_security_gate_blocks_env_on_direct_call(self, provider: GitHubContentProvider) -> None:
         # Must reject even if the caller bypasses list_paths().

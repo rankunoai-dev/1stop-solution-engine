@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
-from src.modules.ingestion.sync import enqueue_sync_source
+from src.modules.ingestion.sync import SYNCABLE_SOURCE_KINDS, enqueue_sync_source
 from src.modules.platform.auth import UserRow
 from src.modules.platform.tables import t_sources
 
@@ -96,7 +96,12 @@ async def trigger_sync_all(
 ) -> dict[str, Any]:
     """Enqueue sync jobs for every active source."""
     _ = admin
-    result = await conn.execute(sa.select(t_sources.c.id).where(t_sources.c.status == "active"))
+    result = await conn.execute(
+        sa.select(t_sources.c.id).where(
+            t_sources.c.status == "active",
+            t_sources.c.kind.in_(SYNCABLE_SOURCE_KINDS),
+        )
+    )
     source_ids = [row._mapping["id"] for row in result]
     job_ids = [await enqueue_sync_source(conn, sid) for sid in source_ids]
     return {"enqueued": len(job_ids), "job_ids": job_ids}

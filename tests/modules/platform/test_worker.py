@@ -34,6 +34,10 @@ class TestWorkerLoopUnit:
         w2 = WorkerLoop(["k"])
         assert w1._worker_id != w2._worker_id
 
+    def test_default_lock_expiry_is_900_seconds(self):
+        loop = WorkerLoop(["k"])
+        assert loop._lock_expiry_s == 900
+
     async def test_run_until_stopped_exits_after_stop(self):
         """run_until_stopped returns when stop() is called from a task."""
 

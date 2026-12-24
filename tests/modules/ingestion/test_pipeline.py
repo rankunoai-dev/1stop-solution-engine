@@ -10,12 +10,12 @@ from __future__ import annotations
 import datetime
 import uuid
 from collections.abc import Sequence
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from src.modules.ingestion.doc_types import AdrStatus, DocType
-from src.modules.ingestion.onestop_yaml import OneStopYaml
+from src.modules.ingestion.onestop_yaml import OneStopYaml, ParseError
 from src.modules.ingestion.pipeline import (
     ContentProvider,
     FileClassification,
@@ -25,7 +25,10 @@ from src.modules.ingestion.pipeline import (
     SourceFile,
     SyncResult,
     _content_hash,
+    _mark_deleted_docs,
     _partition_by_scan,
+    _record_quarantine,
+    _retire_chunks,
     _select_indexable,
     classify_file_meta,
     sync_source,
@@ -441,8 +444,8 @@ class TestSyncSourceMocked:
         assert result.chunks_inserted == 0
         assert result.files_deleted == 0
 
-    async def test_invalid_1stop_yaml_falls_back_to_defaults(self):
-        """Malformed 1stop.yaml is silently skipped; sync continues with defaults."""
+    async def test_invalid_1stop_yaml_stops_the_sync(self):
+        """Defaults would drop the restricted rules, so a malformed file is an error."""
         source_id = uuid.uuid4()
         space_id = uuid.uuid4()
         tool_id = uuid.uuid4()
@@ -467,7 +470,173 @@ class TestSyncSourceMocked:
             paths=[],
             files={"1stop.yaml": "not: valid: yaml: [[["},
         )
-        result = await sync_source(conn, source_id, provider, _MockEmbedder())
+        with pytest.raises(ParseError):
+            await sync_source(conn, source_id, provider, _MockEmbedder())
 
-        assert not result.source_skipped
-        assert result.files_new_version == 0
+
+class TestPipelineHelpersMocked:
+    async def test_retire_chunks_returns_retired_ids(self):
+        c1, c2 = uuid.uuid4(), uuid.uuid4()
+        res = MagicMock()
+        res.fetchall.return_value = [(c1,), (c2,)]
+        conn = AsyncMock()
+        conn.execute.return_value = res
+
+        retired = await _retire_chunks(conn, uuid.uuid4())
+        assert retired == [c1, c2]
+        stmt_sql = str(conn.execute.call_args.args[0])
+        assert "is_active" in stmt_sql
+
+    async def test_record_quarantine_skips_unresolved_duplicate(self):
+        existing_res = MagicMock()
+        existing_res.scalar_one_or_none.return_value = uuid.uuid4()
+        conn = AsyncMock()
+        conn.execute.return_value = existing_res
+
+        hit = ScanHit(path="secrets.md", rule_id="aws-key", line=10)
+        inserted = await _record_quarantine(conn, uuid.uuid4(), uuid.uuid4(), hit)
+        assert inserted is False
+        assert conn.execute.await_count == 1
+
+    async def test_record_quarantine_inserts_when_new(self):
+        existing_res = MagicMock()
+        existing_res.scalar_one_or_none.return_value = None
+        insert_res = MagicMock()
+        conn = AsyncMock()
+        conn.execute.side_effect = [existing_res, insert_res]
+
+        hit = ScanHit(path="secrets.md", rule_id="aws-key", line=10)
+        inserted = await _record_quarantine(conn, uuid.uuid4(), uuid.uuid4(), hit)
+        assert inserted is True
+        assert conn.execute.await_count == 2
+
+    async def test_mark_deleted_docs_deactivates_chunks(self):
+        doc_id = uuid.uuid4()
+        chunk_id = uuid.uuid4()
+        doc_res = MagicMock()
+        doc_res.fetchall.return_value = [(doc_id,)]
+        chunk_res = MagicMock()
+        chunk_res.fetchall.return_value = [(chunk_id,)]
+        conn = AsyncMock()
+        conn.execute.side_effect = [doc_res, chunk_res]
+
+        deleted_count, retired_ids = await _mark_deleted_docs(
+            conn, uuid.uuid4(), current_paths=set(), existing_paths={"old.md"}
+        )
+        assert deleted_count == 1
+        assert retired_ids == [chunk_id]
+        assert conn.execute.await_count == 2
+        chunk_sql = str(conn.execute.call_args_list[1].args[0])
+        assert "chunks" in chunk_sql
+        assert "is_active" in chunk_sql
+
+    async def test_sync_source_invalidates_cache_for_deleted_chunks(self):
+        source_id = uuid.uuid4()
+        space_id = uuid.uuid4()
+        tool_id = uuid.uuid4()
+        deleted_doc_id = uuid.uuid4()
+        deleted_chunk_id = uuid.uuid4()
+
+        source_res = MagicMock()
+        source_res.mappings.return_value.fetchone.return_value = {
+            "id": source_id,
+            "last_revision": "rev1",
+            "space_id": space_id,
+            "tool_id": tool_id,
+        }
+        existing_row = MagicMock()
+        existing_row._mapping = {
+            "path": "gone.md",
+            "document_id": deleted_doc_id,
+            "version_id": uuid.uuid4(),
+            "content_hash": "hash1",
+        }
+        existing_res = MagicMock()
+        existing_res.__iter__ = MagicMock(return_value=iter([existing_row]))
+        del_doc_res = MagicMock()
+        del_doc_res.fetchall.return_value = [(deleted_doc_id,)]
+        del_chunk_res = MagicMock()
+        del_chunk_res.fetchall.return_value = [(deleted_chunk_id,)]
+        update_rev_res = MagicMock()
+
+        conn = AsyncMock()
+        conn.execute.side_effect = [
+            source_res,
+            existing_res,
+            del_doc_res,
+            del_chunk_res,
+            update_rev_res,
+        ]
+        provider = _MockProvider(revision="rev2", paths=[], files={})
+
+        with patch(
+            "src.modules.ingestion.pipeline.invalidate_for_chunks",
+            new_callable=AsyncMock,
+            return_value=1,
+        ) as mock_inv:
+            result = await sync_source(conn, source_id, provider, _MockEmbedder())
+
+        assert result.files_deleted == 1
+        assert result.chunks_retired == 1
+        mock_inv.assert_awaited_once_with(conn, [deleted_chunk_id])
+
+    async def test_sync_source_invalidates_cache_for_updated_file(self):
+        source_id = uuid.uuid4()
+        space_id = uuid.uuid4()
+        tool_id = uuid.uuid4()
+        old_version_id = uuid.uuid4()
+        old_chunk_id = uuid.uuid4()
+
+        source_res = MagicMock()
+        source_res.mappings.return_value.fetchone.return_value = {
+            "id": source_id,
+            "last_revision": "rev1",
+            "space_id": space_id,
+            "tool_id": tool_id,
+        }
+        existing_row = MagicMock()
+        existing_row._mapping = {
+            "path": "guide.md",
+            "document_id": uuid.uuid4(),
+            "version_id": old_version_id,
+            "content_hash": "different-hash",
+        }
+        existing_res = MagicMock()
+        existing_res.__iter__ = MagicMock(return_value=iter([existing_row]))
+        upsert_doc_res = MagicMock()
+        upsert_doc_res.scalar_one.return_value = uuid.uuid4()
+        insert_ver_res = MagicMock()
+        insert_ver_res.scalar_one.return_value = uuid.uuid4()
+        set_curr_res = MagicMock()
+        insert_chunks_res = MagicMock()
+        retire_res = MagicMock()
+        retire_res.fetchall.return_value = [(old_chunk_id,)]
+        update_rev_res = MagicMock()
+
+        conn = AsyncMock()
+        conn.execute.side_effect = [
+            source_res,
+            existing_res,
+            upsert_doc_res,
+            insert_ver_res,
+            set_curr_res,
+            insert_chunks_res,
+            retire_res,
+            update_rev_res,
+        ]
+        provider = _MockProvider(
+            revision="rev2",
+            paths=["guide.md"],
+            files={"guide.md": "# Guide\n\nUpdated body text."},
+        )
+
+        with patch(
+            "src.modules.ingestion.pipeline.invalidate_for_chunks",
+            new_callable=AsyncMock,
+            return_value=1,
+        ) as mock_inv:
+            result = await sync_source(conn, source_id, provider, _MockEmbedder())
+
+        assert result.files_new_version == 1
+        assert result.chunks_retired == 1
+        mock_inv.assert_awaited_once_with(conn, [old_chunk_id])

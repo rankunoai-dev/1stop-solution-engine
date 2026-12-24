@@ -92,9 +92,13 @@ WITH params AS (
 ),
 vec AS (
   SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> p.qvec) AS r
-  FROM onestop.chunks c, params p
+  FROM onestop.chunks c
+  JOIN onestop.document_versions dv ON dv.id = c.document_version_id
+  JOIN onestop.documents d ON d.id = dv.document_id,
+  params p
   WHERE c.space_id = p.space_id
     AND c.is_active
+    AND NOT d.is_deleted
     AND (NOT c.restricted OR :can_see_restricted)
     AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
   ORDER BY c.embedding <=> p.qvec
@@ -102,9 +106,13 @@ vec AS (
 ),
 kw AS (
   SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.fts, p.tsq) DESC) AS r
-  FROM onestop.chunks c, params p
+  FROM onestop.chunks c
+  JOIN onestop.document_versions dv ON dv.id = c.document_version_id
+  JOIN onestop.documents d ON d.id = dv.document_id,
+  params p
   WHERE c.space_id = p.space_id
     AND c.is_active
+    AND NOT d.is_deleted
     AND (NOT c.restricted OR :can_see_restricted)
     AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
     AND c.fts @@ p.tsq
@@ -114,10 +122,13 @@ kw AS (
 name AS (
   SELECT c.id, row_number() OVER (ORDER BY similarity(t.name, p.qtext) DESC) AS r
   FROM onestop.chunks c
+  JOIN onestop.document_versions dv ON dv.id = c.document_version_id
+  JOIN onestop.documents d ON d.id = dv.document_id
   JOIN onestop.tools t ON t.id = c.tool_id,
   params p
   WHERE c.space_id = p.space_id
     AND c.is_active
+    AND NOT d.is_deleted
     AND (NOT c.restricted OR :can_see_restricted)
     AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
     AND t.name % p.qtext

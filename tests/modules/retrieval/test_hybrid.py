@@ -147,6 +147,12 @@ class TestHybridSQLAccessFilters:
     def test_name_has_tool_id_filter(self) -> None:
         assert ":tool_id" in self._cte_body("name")
 
+    @pytest.mark.parametrize("cte", ["vec", "kw", "name"])
+    def test_cte_excludes_deleted_documents(self, cte: str) -> None:
+        body = self._cte_body(cte)
+        assert "JOIN onestop.documents d" in body
+        assert "NOT d.is_deleted" in body
+
 
 # ---------------------------------------------------------------------------
 # _row_to_chunk_match

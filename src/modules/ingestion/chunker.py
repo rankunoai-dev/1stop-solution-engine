@@ -106,7 +106,55 @@ def chunk_document(
 _HEADING_RE: re.Pattern[str] = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
 
 # Fenced code blocks (``` or ~~~) — must not be split
-_FENCE_RE: re.Pattern[str] = re.compile(r"^(`{3,}|~{3,})", re.MULTILINE)
+_FENCE_RE: re.Pattern[str] = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+
+
+def _find_fence_ranges(content: str) -> list[tuple[int, int]]:
+    """Return ``(start, end)`` char spans for fenced code blocks (``` or ~~~)."""
+    ranges: list[tuple[int, int]] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_start = 0
+    offset = 0
+
+    for line in content.splitlines(keepends=True):
+        m = _FENCE_RE.match(line)
+        if m:
+            marker = m.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                fence_start = offset
+            elif (
+                marker[0] == fence_char
+                and len(marker) >= fence_len
+                and line[m.end() :].strip() == ""
+            ):
+                ranges.append((fence_start, offset + len(line)))
+                in_fence = False
+        offset += len(line)
+
+    if in_fence:
+        ranges.append((fence_start, len(content)))
+    return ranges
+
+
+def _matches_outside_fences(
+    content: str,
+    pattern: re.Pattern[str],
+) -> list[re.Match[str]]:
+    """Return regex matches from *content* that do not fall inside code fences."""
+    ranges = _find_fence_ranges(content)
+    if not ranges:
+        return list(pattern.finditer(content))
+    matches: list[re.Match[str]] = []
+    for m in pattern.finditer(content):
+        pos = m.start()
+        if not any(start <= pos < end for start, end in ranges):
+            matches.append(m)
+    return matches
 
 
 def _split_markdown(
@@ -115,13 +163,14 @@ def _split_markdown(
 ) -> list[tuple[str, tuple[str, ...]]]:
     """Return ``(text, heading_path)`` pairs for Markdown content.
 
-    Splits on ATX headings (``#`` … ``######``).  Each heading introduces a
-    new chunk carrying that heading's full ancestry path.  Sections that still
-    exceed ``max_tokens`` are split further on blank lines (preserving paragraph
-    semantics) and, as a last resort, on word boundaries.
+    Splits on ATX headings (``#`` … ``######``) outside fenced code blocks.
+    Each heading introduces a new chunk carrying that heading's full ancestry
+    path.  Sections that still exceed ``max_tokens`` are split further on blank
+    lines (preserving paragraph and code-block semantics) and, as a last
+    resort, on word boundaries.
     """
-    # Find all heading positions
-    heading_matches = list(_HEADING_RE.finditer(content))
+    # Find all heading positions outside fenced code blocks
+    heading_matches = _matches_outside_fences(content, _HEADING_RE)
 
     if not heading_matches:
         # No headings: treat the whole document as one section
@@ -178,7 +227,7 @@ def _split_adr(
     max_tokens: int,
 ) -> list[tuple[str, tuple[str, ...]]]:
     """One chunk per top-level ``##`` section; the H1 title goes in the first chunk."""
-    sections = list(_ADR_SECTION_RE.finditer(content))
+    sections = _matches_outside_fences(content, _ADR_SECTION_RE)
 
     if not sections:
         return _oversized_split(content, (), max_tokens)
@@ -309,6 +358,64 @@ def _count_tokens(text: str) -> int:
     return len(text.split()) * 4 // 3
 
 
+def _split_blocks_preserving_fences(text: str) -> list[str]:
+    """Split *text* on blank lines while keeping fenced code blocks intact."""
+    blocks: list[str] = []
+    current_lines: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line in text.splitlines():
+        m = _FENCE_RE.match(line)
+        if m:
+            marker = m.group(1)
+            if not in_fence:
+                if current_lines:
+                    block = "\n".join(current_lines).strip()
+                    if block:
+                        blocks.append(block)
+                    current_lines = []
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                current_lines.append(line)
+                continue
+            if (
+                marker[0] == fence_char
+                and len(marker) >= fence_len
+                and line[m.end() :].strip() == ""
+            ):
+                current_lines.append(line)
+                blocks.append("\n".join(current_lines).strip())
+                current_lines = []
+                in_fence = False
+                continue
+
+        if in_fence:
+            current_lines.append(line)
+        elif not line.strip():
+            if current_lines:
+                block = "\n".join(current_lines).strip()
+                if block:
+                    blocks.append(block)
+                current_lines = []
+        else:
+            current_lines.append(line)
+
+    if current_lines:
+        block = "\n".join(current_lines).strip()
+        if block:
+            blocks.append(block)
+
+    return blocks
+
+
+def _is_fenced_block(text: str) -> bool:
+    """Return True if *text* begins with a Markdown code fence."""
+    return _FENCE_RE.match(text) is not None
+
+
 def _oversized_split(
     text: str,
     heading_path: tuple[str, ...],
@@ -318,17 +425,16 @@ def _oversized_split(
 
     Splitting order:
     1. If text fits, return as-is.
-    2. Split on blank lines (paragraph boundaries).
-    3. Split on sentence boundaries (``。.!?`` followed by whitespace).
-    4. Split on word boundaries.
+    2. Split on blank lines (paragraph boundaries), keeping fenced blocks atomic.
+    3. Split oversized non-code paragraphs on word boundaries.
 
     Code blocks (fenced with ``` or ~~~) are never broken mid-block.
     """
     if _count_tokens(text) <= max_tokens:
         return [(text, heading_path)] if text.strip() else []
 
-    # Try paragraph splitting first
-    paragraphs = re.split(r"\n{2,}", text)
+    # Try paragraph/block splitting first while keeping fenced blocks intact
+    paragraphs = _split_blocks_preserving_fences(text)
     chunks = _merge_paragraphs(paragraphs, heading_path, max_tokens)
     if chunks:
         return chunks
@@ -357,12 +463,15 @@ def _merge_paragraphs(
             current_parts = []
             current_tokens = 0
         if para_tokens > max_tokens:
-            # Single paragraph is too long; word-split it
             if current_parts:
                 result.append(("\n\n".join(current_parts), heading_path))
                 current_parts = []
                 current_tokens = 0
-            result.extend(_word_split(para, heading_path, max_tokens))
+            if _is_fenced_block(para):
+                # Never split a fenced code block mid-block
+                result.append((para, heading_path))
+            else:
+                result.extend(_word_split(para, heading_path, max_tokens))
         else:
             current_parts.append(para)
             current_tokens += para_tokens

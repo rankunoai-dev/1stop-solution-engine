@@ -88,13 +88,22 @@ async def _get_space_and_source(
     if space_id is None:
         return None, None
 
+    # Cards and FAQs get a source of their own.  Under the tool's repo source the
+    # next sync would delete them, because they are not files in the repo.
     source_result = await conn.execute(  # type: ignore[unreachable]
         sa.select(t_sources.c.id)
-        .where(t_sources.c.tool_id == tool_id)
+        .where(t_sources.c.tool_id == tool_id, t_sources.c.kind == "manual")
         .order_by(t_sources.c.created_at.asc())
         .limit(1)
     )
     source_id = source_result.scalar_one_or_none()
+    if source_id is None:
+        created = await conn.execute(
+            sa.insert(t_sources)
+            .values(space_id=space_id, tool_id=tool_id, kind="manual", status="active")
+            .returning(t_sources.c.id)
+        )
+        source_id = created.scalar_one()
     return space_id, source_id
 
 
@@ -341,13 +350,21 @@ async def save_handover_answer(
     conn: AsyncConnection = Depends(get_db_conn),
 ) -> dict[str, Any]:
     """Save (or replace) one handover answer.  Returns updated completion state."""
-    _ = admin
+    tool = await _require_tool(conn, tool_id)
+    before = await handover_ops.get_handover_state(conn, tool_id)
     try:
         await handover_ops.save_answer(conn, tool_id, body.question_key, body.answer, admin.id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     answers = await handover_ops.get_handover_state(conn, tool_id)
-    return {
-        "ok": "saved",
-        "complete": handover_ops.is_handover_complete(answers),
-    }
+    complete = handover_ops.is_handover_complete(answers)
+    if complete:
+        space_id, source_id = await _get_space_and_source(conn, tool_id)
+        if space_id is not None and source_id is not None:
+            # All answers when the form is first completed, then only the edited one.
+            changed = {k: v for k, v in answers.items() if v != before.get(k)}
+            to_publish = changed if handover_ops.is_handover_complete(before) else answers
+            await handover_ops.create_faq_documents(
+                conn, tool_id, space_id, source_id, str(tool["slug"]), to_publish
+            )
+    return {"ok": "saved", "complete": complete}

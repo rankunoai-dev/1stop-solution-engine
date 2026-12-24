@@ -125,6 +125,18 @@ class TestClaim:
         await claim(conn, "w1", ["test_kind"])
         conn.execute.assert_awaited_once()
 
+    async def test_default_lock_expiry_is_900_seconds(self):
+        conn = _make_claim_conn(None)
+        await claim(conn, "w1", ["test_kind"])
+        params = conn.execute.call_args.args[1]
+        assert params["lock_s"] == 900
+
+    async def test_stale_lock_recovery_respects_max_attempts(self):
+        conn = _make_claim_conn(None)
+        await claim(conn, "w1", ["test_kind"])
+        sql_text = conn.execute.call_args.args[0].text
+        assert "attempts < max_attempts" in sql_text
+
 
 # ---------------------------------------------------------------------------
 # Unit tests — complete
@@ -246,8 +258,12 @@ class TestJobsIntegration:
         # Claim 3 times (max_attempts=3, each claim increments attempts).
         for _ in range(3):
             job = await claim(db_conn, "test-worker", ["test.dead"])
-            if job is not None:
-                await fail(db_conn, job.id, "boom")
+            assert job is not None
+            await fail(db_conn, job.id, "boom")
+            # Skip the retry backoff so the next claim can happen now.
+            await db_conn.execute(
+                sa.update(t_jobs).where(t_jobs.c.id == job_id).values(run_after=sa.text("now()"))
+            )
         result = await db_conn.execute(sa.select(t_jobs.c.status).where(t_jobs.c.id == job_id))
         assert result.scalar_one() == "dead"
 

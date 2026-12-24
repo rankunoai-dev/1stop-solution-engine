@@ -66,7 +66,7 @@ class AdrStatus(StrEnum):
 
 # Filenames (case-insensitive) → agent_file
 _AGENT_FILENAMES: frozenset[str] = frozenset(
-    {"skill.md", "claude.md", "agent.md", "agent.yaml", "agent.json"}
+    {"skill.md", "claude.md", "agent.md", "agents.md", "agent.yaml", "agent.json"}
 )
 
 # Directory prefixes → agent_file (e.g. ".claude/skills/…")
@@ -95,7 +95,9 @@ _STATUS_NOTE_NAMES: frozenset[str] = frozenset(
     {"status.md", "status_note.md", "status-note.md", "statusnote.md"}
 )
 _STATUS_NOTE_PATH_RE: re.Pattern[str] = re.compile(
-    r"status[_-]note|status_update|status-update", re.IGNORECASE
+    r"status[_-]note|status[_-]update|(?:^|/)fixes[_-]|[_-]status(?:[_.-]|$)|"
+    r"(?:^|/)implementation[_-]|(?:^|/)phase[_-]",
+    re.IGNORECASE,
 )
 
 # FAQ globs

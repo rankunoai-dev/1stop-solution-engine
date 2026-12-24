@@ -51,7 +51,7 @@ class WorkerLoop:
         self,
         kinds: list[str],
         poll_interval_s: float = 2.0,
-        lock_expiry_s: int = 30,
+        lock_expiry_s: int = 900,
         *,
         run_scheduler: bool = True,
         engine: AsyncEngine | None = None,

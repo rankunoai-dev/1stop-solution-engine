@@ -113,12 +113,13 @@ class TestCreateFaqDocuments:
         doc_id = uuid.uuid4()
         version_id = uuid.uuid4()
 
-        # Each question needs 3 execute calls: upsert doc, insert version, update current_version_id
+        # Per question: upsert doc, insert version, update current_version_id, enqueue indexing
         conn.execute.side_effect = [
             MagicMock(scalar_one=MagicMock(return_value=doc_id)),
             MagicMock(scalar_one=MagicMock(return_value=version_id)),
             MagicMock(),
-        ] * 2  # 2 answers → 6 total calls
+            MagicMock(scalar_one=MagicMock(return_value=uuid.uuid4())),  # index job
+        ] * 2
 
         answers = {
             "common_questions": "Run python cli.py",
@@ -134,7 +135,7 @@ class TestCreateFaqDocuments:
         )
 
         assert count == 2
-        assert conn.execute.await_count == 6  # 3 per document × 2 documents
+        assert conn.execute.await_count == 8  # 4 per document × 2 documents
 
     @pytest.mark.asyncio
     async def test_returns_zero_for_empty_answers(self) -> None:

@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.catalog.schemas import CardFieldEvidence, CardState, ToolCard
+from src.modules.ingestion.sync import enqueue_index_document
 from src.modules.platform.tables import (
     t_document_versions,
     t_documents,
@@ -224,6 +225,7 @@ async def _upsert_card_document(
         .where(t_documents.c.id == doc_id)
         .values(current_version_id=version_id, updated_at=sa.text("now()"))
     )
+    await enqueue_index_document(conn, doc_id, version_id)
 
 
 def _card_to_markdown(card: ToolCard) -> str:
