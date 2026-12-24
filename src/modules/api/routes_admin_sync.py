@@ -56,7 +56,7 @@ class SyncEnqueuedResponse(BaseModel):
 @router_admin_sync.get("/sync", response_model=list[SourceStatus])
 async def list_sync_status(
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """Return all sources with their last-sync timestamps."""
     _ = admin
@@ -92,7 +92,7 @@ async def list_sync_status(
 )
 async def trigger_sync_all(
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Enqueue sync jobs for every active source."""
     _ = admin
@@ -115,7 +115,7 @@ async def trigger_sync_all(
 async def trigger_sync_one(
     source_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Enqueue a sync job for a single source."""
     _ = admin

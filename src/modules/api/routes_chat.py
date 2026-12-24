@@ -186,7 +186,7 @@ async def chat(
 @router_conversations.get("/conversations")
 async def list_conversations(
     user: UserRow = Depends(current_user),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, object]]:
     """List the authenticated user's 20 most recent conversations.
 
@@ -234,7 +234,7 @@ async def list_conversations(
 async def get_conversation(
     conversation_id: uuid.UUID,
     user: UserRow = Depends(current_user),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, object]:
     """Return one conversation with all messages and their citations.
 
@@ -353,7 +353,7 @@ async def submit_feedback(
     request: FeedbackRequest,
     user: UserRow = Depends(current_user),
     _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, object]:
     """Submit thumbs-up / thumbs-down feedback for a conversation.
 

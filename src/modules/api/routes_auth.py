@@ -120,7 +120,7 @@ def _user_dict(user: UserRow) -> dict[str, Any]:
 async def request_code(
     body: RequestCodeBody,
     request: Request,
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Request a login OTP for *email*.
 
@@ -146,7 +146,7 @@ async def verify_code(
     body: VerifyCodeBody,
     request: Request,
     response: Response,
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any] | JSONResponse:
     """Verify the OTP and issue a session cookie + CSRF token on success.
 
@@ -190,7 +190,7 @@ async def logout(
     response: Response,
     user: UserRow = Depends(current_user),
     _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Revoke the current session and clear the session cookie.
 

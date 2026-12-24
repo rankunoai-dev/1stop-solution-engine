@@ -115,7 +115,7 @@ async def _get_space_and_source(
 @router_catalog.get("")
 async def list_cards(
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """List every tool alongside its card state (or ``none`` if no card yet)."""
     _ = admin
@@ -150,7 +150,7 @@ async def list_cards(
 async def get_card(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Return the card detail for *tool_id*; 404 if no card exists."""
     _ = admin
@@ -180,7 +180,7 @@ async def update_card(
     tool_id: uuid.UUID,
     body: UpdateCardBody,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Update card fields.  Only allowed while the card is in ``draft`` state."""
     _ = admin
@@ -213,7 +213,7 @@ async def update_card(
 async def submit_for_review(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Submit the draft card for review."""
     _ = admin
@@ -242,7 +242,7 @@ async def submit_for_review(
 async def approve_card(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Approve the card and publish it (writes the card document for indexing)."""
     tool = await _require_tool(conn, tool_id)
@@ -294,7 +294,7 @@ async def approve_card(
 async def revise_card(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Reopen a card for editing: send it back from review, or correct it."""
     _ = admin
@@ -315,7 +315,7 @@ async def revise_card(
 async def get_handover(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Return the handover questions and any existing answers."""
     _ = admin
@@ -347,7 +347,7 @@ async def save_handover_answer(
     tool_id: uuid.UUID,
     body: HandoverAnswerBody,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Save (or replace) one handover answer.  Returns updated completion state."""
     tool = await _require_tool(conn, tool_id)

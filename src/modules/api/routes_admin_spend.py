@@ -69,7 +69,7 @@ class SpendCapsBody(BaseModel):
 async def get_spend(
     days: int = Query(default=7, ge=1, le=90),
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Return per-day LLM spend totals and the current guard status.
 
@@ -116,7 +116,7 @@ async def set_kill_switch(
     body: KillSwitchBody,
     admin: UserRow = Depends(require_admin),
     _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, bool]:
     """Enable or disable the LLM kill switch.
 
@@ -150,7 +150,7 @@ async def update_spend_caps(
     body: SpendCapsBody,
     admin: UserRow = Depends(require_admin),
     _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, float]:
     """Persist editable daily and monthly spend caps in ``settings_kv``."""
     if body.day_cap_usd > body.month_cap_usd:
@@ -192,7 +192,7 @@ async def update_spend_caps(
 async def list_feedback(
     limit: int = Query(default=50, ge=1, le=200),
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """Return recent user feedback rows for admin review."""
     _ = admin

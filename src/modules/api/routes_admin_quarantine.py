@@ -81,7 +81,7 @@ async def list_quarantine(
     unresolved_only: bool = False,
     limit: int = Query(default=100, ge=1, le=500),
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """List quarantined files, newest first."""
     _ = admin
@@ -100,7 +100,7 @@ async def resolve_quarantine_item(
     item_id: uuid.UUID,
     body: ResolveBody,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Mark a quarantine item as resolved.
 

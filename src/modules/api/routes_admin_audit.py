@@ -57,7 +57,7 @@ async def list_audit(
     actor_user_id: uuid.UUID | None = None,
     limit: int = Query(default=100, ge=1, le=500),
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """Return a page of audit-log rows, newest first.
 

@@ -170,7 +170,7 @@ def _stats_row_to_dict(row: Any) -> dict[str, Any]:  # noqa: ANN401
 @router_admin_users.get("/users")
 async def list_users(
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """Return all users with per-user session and LLM-call statistics.
 
@@ -186,7 +186,7 @@ async def create_user(
     body: CreateUserBody,
     admin: UserRow = Depends(require_admin),
     _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Create a new user.
 
@@ -229,7 +229,7 @@ async def patch_user(
     body: PatchUserBody,
     admin: UserRow = Depends(require_admin),
     _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Update a user's role, active state, or display name.
 

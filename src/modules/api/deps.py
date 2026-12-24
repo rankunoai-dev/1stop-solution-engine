@@ -36,6 +36,10 @@ async def get_db_conn() -> AsyncGenerator[AsyncConnection, None]:
 
     The connection is wrapped in a transaction that commits on normal exit and
     rolls back on exception.
+
+    Always use it as ``Depends(get_db_conn, scope="function")``.  Without the
+    scope, FastAPI commits only after the response was sent, so the client's next
+    request can miss the change: a user who just logged in gets 401.
     """
     async with transaction() as conn:
         yield conn
@@ -43,7 +47,7 @@ async def get_db_conn() -> AsyncGenerator[AsyncConnection, None]:
 
 async def current_user(
     request: Request,
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> UserRow:
     """Resolve the session token to the authenticated ``UserRow``.
 

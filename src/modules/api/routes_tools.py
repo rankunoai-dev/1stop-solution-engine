@@ -18,7 +18,7 @@ router_tools = APIRouter(prefix="/api/v1", tags=["tools"])
 @router_tools.get("/tools")
 async def list_tools(
     user: UserRow = Depends(current_user),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, object]]:
     """Return all tools in the internal knowledge space.
 

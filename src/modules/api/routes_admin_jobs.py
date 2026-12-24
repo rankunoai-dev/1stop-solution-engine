@@ -53,7 +53,7 @@ async def list_jobs(
     status: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """Return a page of recent job rows without raw payloads.
 
@@ -95,7 +95,7 @@ async def retry_job(
     job_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
     _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Reset a ``dead`` or ``failed`` job to ``queued`` for immediate retry.
 
