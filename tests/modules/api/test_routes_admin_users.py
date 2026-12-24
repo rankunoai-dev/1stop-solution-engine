@@ -117,6 +117,8 @@ class TestCreateUser:
         data = resp.json()
         assert data["email"] == "new_staff@test.com"
         assert data["role"] == "staff"
+        for field in ("active_sessions", "llm_call_count", "total_cost_usd"):
+            assert field in data
 
     async def test_duplicate_email_returns_409(self, client: AsyncClient, db_conn: AsyncConnection):
         csrf, cookies = await _login(client, db_conn, "admin_dup@test.com", role="admin")

@@ -65,6 +65,34 @@ _LIST_USERS_SQL = sa.text(
     """
 )
 
+_GET_USER_STATS_SQL = sa.text(
+    """
+    SELECT
+        u.id,
+        u.email,
+        u.display_name,
+        u.role,
+        u.is_active,
+        u.created_at,
+        u.last_login_at,
+        COUNT(DISTINCT s.id) FILTER (
+            WHERE s.revoked_at IS NULL AND s.expires_at > now()
+        ) AS active_sessions,
+        COUNT(l.id) AS llm_call_count,
+        COALESCE(SUM(l.input_tokens), 0) AS total_input_tokens,
+        COALESCE(SUM(l.output_tokens), 0) AS total_output_tokens,
+        COALESCE(SUM(l.cost_usd)::numeric, 0)::float AS total_cost_usd,
+        MAX(l.created_at) AS last_llm_call_at
+    FROM onestop.users u
+    LEFT JOIN onestop.sessions s ON s.user_id = u.id
+    LEFT JOIN onestop.llm_calls l ON l.session_id = s.id
+    WHERE u.id = :user_id
+    GROUP BY
+        u.id, u.email, u.display_name, u.role,
+        u.is_active, u.created_at, u.last_login_at
+    """
+)
+
 _COUNT_OTHER_ADMINS_SQL = sa.text(
     """
     SELECT COUNT(*) FROM onestop.users
@@ -183,18 +211,8 @@ async def create_user(
             role=role,
         )
     )
-    row = await conn.execute(
-        sa.select(
-            t_users.c.id,
-            t_users.c.email,
-            t_users.c.display_name,
-            t_users.c.role,
-            t_users.c.is_active,
-            t_users.c.created_at,
-            t_users.c.last_login_at,
-        ).where(t_users.c.id == new_id)
-    )
-    return _row_to_dict(row.mappings().one())
+    row = await conn.execute(_GET_USER_STATS_SQL, {"user_id": new_id})
+    return _stats_row_to_dict(row.mappings().one())
 
 
 @router_admin_users.patch("/users/{user_id}")
@@ -259,15 +277,5 @@ async def patch_user(
     if values:
         await conn.execute(sa.update(t_users).where(t_users.c.id == user_id).values(**values))
 
-    updated = await conn.execute(
-        sa.select(
-            t_users.c.id,
-            t_users.c.email,
-            t_users.c.display_name,
-            t_users.c.role,
-            t_users.c.is_active,
-            t_users.c.created_at,
-            t_users.c.last_login_at,
-        ).where(t_users.c.id == user_id)
-    )
-    return _row_to_dict(updated.mappings().one())
+    updated = await conn.execute(_GET_USER_STATS_SQL, {"user_id": user_id})
+    return _stats_row_to_dict(updated.mappings().one())

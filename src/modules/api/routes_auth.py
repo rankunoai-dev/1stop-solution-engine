@@ -169,6 +169,19 @@ async def logout(
 
 
 @router_auth.get("/me")
-async def me(user: UserRow = Depends(current_user)) -> dict[str, Any]:
-    """Return the current user's profile."""
-    return _user_dict(user)
+async def me(
+    request: Request,
+    user: UserRow = Depends(current_user),
+) -> dict[str, Any]:
+    """Return the current user's profile and session-bound CSRF token.
+
+    Returning ``csrf_token`` lets the SPA restore CSRF protection cleanly after
+    a full page reload while the ``HttpOnly`` session cookie remains valid.
+    """
+    token = request.cookies.get(_SESSION_COOKIE) or request.headers.get("X-Session-Token", "")
+    s = get_onestop_settings()
+    secret = s.session_secret.get_secret_value() if s.session_secret else ""
+    payload = _user_dict(user)
+    if token and secret:
+        payload["csrf_token"] = generate_csrf_token(token, secret)
+    return payload

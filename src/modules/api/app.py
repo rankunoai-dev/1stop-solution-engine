@@ -38,7 +38,7 @@ from contextlib import asynccontextmanager
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -127,6 +127,7 @@ def create_app() -> FastAPI:
 
     # -- Health ---------------------------------------------------------------
     @application.get("/health", tags=["ops"])
+    @application.get("/api/health", tags=["ops"])
     async def health() -> dict[str, str]:
         """Return service health. No auth required."""
         return {"status": "ok"}
@@ -148,15 +149,17 @@ def create_app() -> FastAPI:
     static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "web", "dist")
     if os.path.isdir(static_dir):
         index_html = os.path.join(static_dir, "index.html")
+        assets_dir = os.path.join(static_dir, "assets")
 
         # Static assets must be mounted BEFORE the catch-all route so that
         # /assets/... requests get the correct MIME type, not index.html.
-        application.mount(
-            "/assets", StaticFiles(directory=os.path.join(static_dir, "assets")), name="assets"
-        )
+        if os.path.isdir(assets_dir):
+            application.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
         @application.get("/{full_path:path}", include_in_schema=False)
         async def _spa_fallback(full_path: str) -> FileResponse:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
             return FileResponse(index_html)
 
     return application
