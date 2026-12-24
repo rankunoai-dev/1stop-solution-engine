@@ -4,6 +4,7 @@ export interface UserInfo {
   email: string
   role: 'staff' | 'admin'
   display_name: string | null
+  csrf_token?: string
 }
 export interface VerifyCodeResponse {
   csrf_token: string
@@ -82,11 +83,11 @@ export interface SpendRow {
 }
 export interface SpendResponse {
   rows: SpendRow[]
-  guard_status: {
-    day_spent: number
-    month_spent: number
-    day_cap: number
-    month_cap: number
+  guard: {
+    day_spent_usd: number
+    month_spent_usd: number
+    day_cap_usd: number
+    month_cap_usd: number
     kill_switch: boolean
   }
 }
@@ -122,8 +123,8 @@ export interface JobRow {
   status: string
   attempts: number
   max_attempts: number
-  run_after: string
-  created_at: string
+  run_after: string | null
+  created_at: string | null
   error: string | null
 }
 

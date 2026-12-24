@@ -7,7 +7,7 @@ import {
   type ReactNode,
   createElement,
 } from 'react'
-import { api } from '../api/client'
+import { api, clearCsrfToken, setCsrfToken } from '../api/client'
 import type { UserInfo } from '../api/types'
 
 interface AuthState {
@@ -27,6 +27,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api
       .me()
       .then((u) => {
+        if (u.csrf_token) {
+          setCsrfToken(u.csrf_token)
+        }
         setUser(u)
       })
       .catch(() => {
@@ -43,6 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore errors on logout
     }
+    clearCsrfToken()
     setUser(null)
     window.location.href = '/login'
   }, [])
