@@ -274,6 +274,30 @@ async def approve_card(
 
 
 # ---------------------------------------------------------------------------
+# POST /cards/{tool_id}/revise — in_review or published → draft
+# ---------------------------------------------------------------------------
+
+
+@router_catalog.post(
+    "/{tool_id}/revise",
+    dependencies=[Depends(verify_csrf)],
+)
+async def revise_card(
+    tool_id: uuid.UUID,
+    admin: UserRow = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> dict[str, str]:
+    """Reopen a card for editing: send it back from review, or correct it."""
+    _ = admin
+    await _require_tool(conn, tool_id)
+    if not await review_ops.reopen_card(conn, tool_id):
+        raise HTTPException(
+            status_code=422, detail="Card must be 'in_review' or 'published' to revise"
+        )
+    return {"ok": "draft"}
+
+
+# ---------------------------------------------------------------------------
 # GET /cards/{tool_id}/handover — handover Q&A state
 # ---------------------------------------------------------------------------
 

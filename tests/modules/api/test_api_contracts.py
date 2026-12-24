@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -170,7 +171,24 @@ class TestHealthAndUnknownApiRoutes:
         resp = client.get("/api/v1/does-not-exist")
         assert resp.status_code == 404
         assert resp.headers["content-type"].startswith("application/json")
-        assert resp.json()["detail"] == "Not found"
+        # "Not Found" without a built web/dist, "Not found" from the SPA fallback with one.
+        assert resp.json()["detail"].lower() == "not found"
+
+
+class TestReviseCard:
+    @pytest.mark.parametrize(("changed", "status_code"), [(1, 200), (0, 422)])
+    def test_revise(self, changed: int, status_code: int) -> None:
+        admin = _make_user("admin")
+        conn = AsyncMock()
+        tool_res = MagicMock()
+        tool_res.mappings.return_value.fetchone.return_value = {"id": admin.id, "slug": "tool"}
+        conn.execute.side_effect = [tool_res, MagicMock(rowcount=changed)]
+        app = create_app()
+        app.dependency_overrides[current_user] = lambda: admin
+        app.dependency_overrides[verify_csrf] = lambda: None
+        app.dependency_overrides[get_db_conn] = lambda: conn
+        resp = TestClient(app).post(f"/api/v1/admin/cards/{admin.id}/revise")
+        assert resp.status_code == status_code
 
 
 class TestCatalogStateGuards:
