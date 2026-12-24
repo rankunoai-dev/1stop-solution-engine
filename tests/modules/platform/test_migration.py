@@ -166,7 +166,10 @@ async def test_upgrade_downgrade_upgrade(test_db_url: str):
     engine2 = create_engine(test_db_url, poolclass=pool.NullPool)
     with engine2.connect() as conn:
         result = conn.execute(
-            text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'onestop'")
+            text(
+                "SELECT COUNT(*) FROM information_schema.tables"
+                " WHERE table_schema = 'onestop' AND table_name <> 'alembic_version'"
+            )
         )
         count = result.scalar()
     engine2.dispose()
@@ -177,7 +180,10 @@ async def test_upgrade_downgrade_upgrade(test_db_url: str):
     engine3 = create_engine(test_db_url, poolclass=pool.NullPool)
     with engine3.connect() as conn:
         result = conn.execute(
-            text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'onestop'")
+            text(
+                "SELECT COUNT(*) FROM information_schema.tables"
+                " WHERE table_schema = 'onestop' AND table_name <> 'alembic_version'"
+            )
         )
         count_after = result.scalar()
     engine3.dispose()

@@ -137,7 +137,7 @@ async def seed_corpus(conn: AsyncConnection) -> tuple[uuid.UUID, dict[str, uuid.
 
         src_id = uuid.uuid4()
         await conn.execute(
-            sa.insert(t_sources).values(id=src_id, space_id=space_id, tool_id=tid, kind="eval")
+            sa.insert(t_sources).values(id=src_id, space_id=space_id, tool_id=tid, kind="manual")
         )
 
         for doc in [d for d in DOCUMENTS if d.tool_slug == tool.slug]:

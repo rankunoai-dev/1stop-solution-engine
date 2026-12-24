@@ -78,7 +78,7 @@ jobs:
         run: npm run build
 
   eval-gate:
-    name: Evaluation harness (fixture corpus, recall@5 ≥ 0.6)
+    name: Database tests and evaluation (fixture corpus, recall@5 ≥ 0.6)
     runs-on: ubuntu-latest
     services:
       db:
@@ -114,6 +114,12 @@ jobs:
 
       - name: Eval gate
         run: pytest tests/eval/ -m integration -v
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://onestop:onestop_dev@localhost:5432/onestop_test
+
+      - name: Database tests
+        # The code runs its SQL for real here; mocked tests cannot catch bad SQL.
+        run: pytest tests/modules/ -m integration
         env:
           TEST_DATABASE_URL: postgresql+psycopg://onestop:onestop_dev@localhost:5432/onestop_test
 

@@ -20,7 +20,9 @@ tests.  They are excluded from CI (``-m "not integration"`` in the CI job).
 
 from __future__ import annotations
 
+import asyncio
 import os
+import sys
 from collections.abc import AsyncGenerator, Iterator
 
 import pytest
@@ -33,6 +35,10 @@ from src.core.registry import registry
 from src.core.schemas import RiskClass, ToolMetadata
 from src.modules.platform.db import reset_engine
 from src.modules.platform.settings import reset_onestop_settings
+
+# psycopg's async mode does not work with the default event loop on Windows.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 # ---------------------------------------------------------------------------
 # Default TEST_DATABASE_URL for the local Docker Compose database.
@@ -165,7 +171,6 @@ def test_engine(test_db_url: str, apply_migrations: None) -> Iterator[AsyncEngin
     engine = create_async_engine(async_url, echo=False)
     yield engine
     # Disposal in a sync fixture teardown: run a new event loop if none is active.
-    import asyncio  # noqa: PLC0415
 
     try:
         loop = asyncio.get_event_loop()

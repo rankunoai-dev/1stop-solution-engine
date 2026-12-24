@@ -86,7 +86,9 @@ async def _create_source(
 ) -> uuid.UUID:
     src_id = uuid.uuid4()
     await conn.execute(
-        sa.insert(t_sources).values(id=src_id, space_id=space_id, tool_id=tool_id, kind="test")
+        sa.insert(t_sources).values(
+            id=src_id, space_id=space_id, tool_id=tool_id, kind="github_repo"
+        )
     )
     return src_id
 
