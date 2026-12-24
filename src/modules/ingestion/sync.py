@@ -77,10 +77,12 @@ async def _sync_github(
     source_id: uuid.UUID,
     source: dict[str, Any],
 ) -> None:
-    """Wire GitHubContentProvider and call the ingestion pipeline."""
+    """Wire GitHubContentProvider + Gitleaks secret scanner and run pipeline."""
+    from src.core.config import Environment  # noqa: PLC0415
     from src.integrations.embeddings.fastembed_local import FastEmbedLocal  # noqa: PLC0415
     from src.integrations.github.client import GitHubContentProvider  # noqa: PLC0415
-    from src.modules.ingestion.pipeline import sync_source  # noqa: PLC0415
+    from src.integrations.security.gitleaks import GitleaksRunner  # noqa: PLC0415
+    from src.modules.ingestion.pipeline import ScanHit, sync_source  # noqa: PLC0415
     from src.modules.platform.settings import get_onestop_settings  # noqa: PLC0415
 
     settings = get_onestop_settings()
@@ -94,13 +96,28 @@ async def _sync_github(
         _logger.error("source %s locator missing 'repo' key: %r", source_id, locator)
         return
 
+    class _GitleaksScanner:
+        """Adapt GitleaksRunner findings to the ingestion ScanHit contract."""
+
+        def __init__(self, runner: GitleaksRunner) -> None:
+            self._runner = runner
+
+        def scan(self, path: str, content: str) -> list[ScanHit]:
+            return [
+                ScanHit(path=f.path, rule_id=f.rule_id, line=f.line)
+                for f in self._runner.scan(path, content)
+            ]
+
     provider = GitHubContentProvider(
         token=settings.github_token.get_secret_value(),
         repo=repo,
         branch=locator.get("branch", "main"),
     )
+    scanner = _GitleaksScanner(
+        GitleaksRunner(fail_if_missing=settings.environment is Environment.PRODUCTION)
+    )
     embedder = FastEmbedLocal()
-    result = await sync_source(conn, source_id, provider, embedder)
+    result = await sync_source(conn, source_id, provider, embedder, scanner=scanner)
     _logger.info(
         "github sync complete: source=%s new=%d unchanged=%d deleted=%d quarantined=%d",
         source_id,
