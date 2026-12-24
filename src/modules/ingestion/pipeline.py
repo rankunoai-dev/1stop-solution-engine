@@ -610,7 +610,10 @@ async def sync_source(
             content_map[path] = text
 
     # Step 4b — secret gate
-    clean_paths, scan_hits = _partition_by_scan(list(content_map), content_map, scanner)
+    # In a thread: gitleaks starts one process per file and would block the API.
+    clean_paths, scan_hits = await asyncio.to_thread(
+        _partition_by_scan, list(content_map), content_map, scanner
+    )
     for hit in scan_hits:
         await _record_quarantine(conn, space_id, source_id, hit)
 
