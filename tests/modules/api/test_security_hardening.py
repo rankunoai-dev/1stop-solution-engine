@@ -113,6 +113,7 @@ class TestAuthSecurity:
         prod_settings = MagicMock()
         prod_settings.environment = Environment.PRODUCTION
         prod_settings.session_secret = SecretStr("s" * 40)
+        prod_settings.trusted_proxy_hops = 0
         user = _make_user("staff")
 
         with (

@@ -113,7 +113,8 @@ async def request_login_code(conn: AsyncConnection, email: str) -> None:
 
     The OTP is always generated and hashed (to normalise timing), but the
     ``login_codes`` row and the email job are only created when the user exists
-    and ``is_active`` is true.  The function always returns ``None`` so callers
+    and ``is_active`` is true.  An address in ``ALLOWED_EMAILS`` without an
+    account gets a staff account first.  The function always returns ``None`` so callers
     cannot distinguish a found vs. not-found email address.
 
     Args:
@@ -128,7 +129,18 @@ async def request_login_code(conn: AsyncConnection, email: str) -> None:
         sa.select(t_users.c.id, t_users.c.is_active).where(t_users.c.email == email)
     )
     row = result.mappings().fetchone()
-    if row is None or not row["is_active"]:
+    if row is None:
+        if email not in get_onestop_settings().allowed_emails:
+            return
+        await conn.execute(
+            sa.text(
+                "INSERT INTO onestop.users (email, role, is_active)"
+                " VALUES (:email, 'staff', true)"
+                " ON CONFLICT (email) DO NOTHING"
+            ),
+            {"email": email},
+        )
+    elif not row["is_active"]:
         return
 
     expires_at = datetime.now(UTC) + timedelta(minutes=_OTP_EXPIRY_MINUTES)

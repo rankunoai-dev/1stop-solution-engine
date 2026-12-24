@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
+from src.modules.platform.audit import record as audit_record
 from src.modules.platform.auth import UserRow
 from src.modules.platform.tables import t_users
 
@@ -164,7 +165,6 @@ async def create_user(
     Returns 409 if the email address is already registered.
     Returns 422 if the ``role`` is not ``staff`` or ``admin``.
     """
-    _ = admin
     role = body.role.lower()
     if role not in _VALID_ROLES:
         raise HTTPException(status_code=422, detail=f"role must be one of {sorted(_VALID_ROLES)}")
@@ -183,6 +183,13 @@ async def create_user(
             display_name=body.display_name,
             role=role,
         )
+    )
+    await audit_record(
+        conn,
+        action="user.created",
+        target=f"user:{new_id}",
+        actor_user_id=admin.id,
+        detail={"role": role},
     )
     row = await conn.execute(
         sa.select(
@@ -262,6 +269,16 @@ async def patch_user(
 
     if values:
         await conn.execute(sa.update(t_users).where(t_users.c.id == user_id).values(**values))
+        await audit_record(
+            conn,
+            action="user.updated",
+            target=f"user:{user_id}",
+            actor_user_id=admin.id,
+            detail={
+                "before": {"role": target_row["role"], "is_active": target_row["is_active"]},
+                "changes": values,
+            },
+        )
 
     updated = await conn.execute(
         sa.select(

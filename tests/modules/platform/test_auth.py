@@ -162,6 +162,7 @@ class TestRequestLoginCode:
 
         dev_settings = MagicMock()
         dev_settings.environment = Environment.DEVELOPMENT
+        dev_settings.allowed_emails = []
         with patch("src.modules.platform.auth.get_onestop_settings", return_value=dev_settings):
             await request_login_code(conn, "active@example.com")
 
@@ -184,6 +185,7 @@ class TestRequestLoginCode:
 
         prod_settings = MagicMock()
         prod_settings.environment = Environment.PRODUCTION
+        prod_settings.allowed_emails = []
         with patch("src.modules.platform.auth.get_onestop_settings", return_value=prod_settings):
             await request_login_code(conn, "active@example.com")
 

@@ -115,7 +115,7 @@ class TestHandleHousekeepingUnit:
         with patch("src.modules.assistant.housekeeping.transaction", _fake_tx):
             await _handle_housekeeping(fake_job)
 
-        assert mock_conn.execute.call_count == 2
+        assert mock_conn.execute.call_count == 3  # messages, feedback, login codes
         first_sql = str(mock_conn.execute.call_args_list[0][0][0])
         second_sql = str(mock_conn.execute.call_args_list[1][0][0])
         assert "messages" in first_sql

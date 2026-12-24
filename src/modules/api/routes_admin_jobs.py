@@ -41,7 +41,7 @@ _LIST_JOBS_SQL = sa.text(
         CASE WHEN payload IS NOT NULL THEN true ELSE false END AS has_payload,
         last_error AS error
     FROM onestop.jobs
-    WHERE (:status IS NULL OR status = :status)
+    WHERE (CAST(:status AS text) IS NULL OR status = :status)
     ORDER BY created_at DESC
     LIMIT :limit
     """

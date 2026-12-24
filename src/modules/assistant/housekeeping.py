@@ -58,6 +58,14 @@ async def _handle_housekeeping(job: jobs.ClaimedJob) -> None:
             )
             .values(question_text=None, answer_text=None)
         )
+        # Login codes must not stay readable in the job table.
+        await conn.execute(
+            sa.text(
+                "UPDATE onestop.jobs SET payload = payload - 'code'"
+                " WHERE kind = 'send_login_email' AND payload ? 'code'"
+                "   AND created_at < now() - interval '1 hour'"
+            )
+        )
         _logger.info(
             "housekeeping: nullified content on %d messages and %d feedback snapshots",
             msg_result.rowcount,

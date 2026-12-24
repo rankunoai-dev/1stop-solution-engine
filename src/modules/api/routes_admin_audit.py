@@ -37,8 +37,9 @@ _LIST_SQL = sa.text(
     FROM onestop.audit_log a
     LEFT JOIN onestop.users u ON u.id = a.actor_user_id
     WHERE
-        (:action_prefix IS NULL OR a.action LIKE :action_prefix || '%' ESCAPE '\\')
-        AND (:actor_id  IS NULL OR a.actor_user_id = :actor_id::uuid)
+        (CAST(:action_prefix AS text) IS NULL
+         OR a.action LIKE CAST(:action_prefix AS text) || '%' ESCAPE '\\')
+        AND (CAST(:actor_id AS uuid) IS NULL OR a.actor_user_id = CAST(:actor_id AS uuid))
     ORDER BY a.id DESC
     LIMIT :limit
     """

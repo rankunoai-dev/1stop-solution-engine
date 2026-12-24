@@ -82,8 +82,13 @@ committed to the repository.
 > ```
 > Run this locally and paste the output. Never reuse the development value.
 
-> **ALLOWED_EMAILS note:** Leave blank to allow any email. Set it to a comma-separated list of
-> staff emails to restrict access. The bootstrap admin is automatically allowed regardless.
+> **ALLOWED_EMAILS note:** Addresses listed here get a staff account the first time they ask for
+> a login code. Everyone else needs an account added by an admin on the Users page. Left blank,
+> only the bootstrap admin and users added by an admin can log in.
+
+> **TRUSTED_PROXY_HOPS note:** Number of proxies between the internet and the app that add to
+> `X-Forwarded-For`. Set it to `1` behind a single proxy such as Railway's edge, otherwise all
+> visitors share one login limit. Leave it at `0` when the app is reached directly.
 
 ---
 
