@@ -13,7 +13,7 @@ import pytest
 import sqlalchemy as sa
 from httpx import AsyncClient
 from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from starlette.requests import Request
 
 from src.modules.api import routes_auth
@@ -80,7 +80,11 @@ async def _add_user_with_code(engine: AsyncEngine, role: str = "staff") -> tuple
 @pytest.mark.integration
 class TestLoginProtection:
     async def test_right_code_is_refused_after_five_wrong_ones(
-        self, client: AsyncClient, test_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+        self,
+        client: AsyncClient,
+        test_engine: AsyncEngine,
+        db_conn: AsyncConnection,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         _use_settings(monkeypatch)
         _, email = await _add_user_with_code(test_engine)
@@ -91,14 +95,13 @@ class TestLoginProtection:
             assert resp.status_code == 422
         resp = await client.post("/api/v1/auth/verify-code", json={"email": email, "code": _CODE})
         assert resp.status_code == 422
-        async with test_engine.connect() as conn:
-            attempts = await conn.execute(
-                sa.select(t_login_codes.c.attempts).where(t_login_codes.c.email == email)
-            )
-            assert attempts.scalar_one() == 5
+        attempts = await db_conn.execute(
+            sa.select(t_login_codes.c.attempts).where(t_login_codes.c.email == email)
+        )
+        assert attempts.scalar_one() == 5
 
     async def test_allowed_email_gets_an_account_and_others_do_not(
-        self, client: AsyncClient, test_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+        self, client: AsyncClient, db_conn: AsyncConnection, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         allowed, other = (f"{uuid.uuid4().hex}@test.com" for _ in range(2))
         _use_settings(monkeypatch, allowed_emails=[allowed])
@@ -108,13 +111,10 @@ class TestLoginProtection:
             assert resp.status_code == 200
             bodies.append(resp.json())
         assert bodies[0] == bodies[1]
-        async with test_engine.connect() as conn:
-            rows = await conn.execute(
-                sa.select(t_users.c.email, t_users.c.role).where(
-                    t_users.c.email.in_([allowed, other])
-                )
-            )
-            assert [tuple(r) for r in rows.fetchall()] == [(allowed, "staff")]
+        rows = await db_conn.execute(
+            sa.select(t_users.c.email, t_users.c.role).where(t_users.c.email.in_([allowed, other]))
+        )
+        assert [tuple(r) for r in rows.fetchall()] == [(allowed, "staff")]
 
     async def test_admin_actions_are_audited_and_filterable(
         self, client: AsyncClient, test_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
