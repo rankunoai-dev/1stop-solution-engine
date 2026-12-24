@@ -269,21 +269,23 @@ def _build_provider(settings: OneStopSettings) -> LLMProviderProtocol:
     if settings.llm_provider == LLMProvider.OLLAMA:
         model = settings.llm_model or "llama3.2"
         return OllamaAdapter(model=model, base_url=settings.ollama_base_url)
+    # No default for paid providers: models are retired and prices differ.
+    paid_model = settings.llm_model
+    if not paid_model:
+        raise ConfigurationError(f"LLM_MODEL is required for LLM_PROVIDER={settings.llm_provider}")
     if settings.llm_provider == LLMProvider.ANTHROPIC:
         if settings.anthropic_api_key is None:
             raise ConfigurationError("ANTHROPIC_API_KEY is required for LLM_PROVIDER=anthropic")
-        model = settings.llm_model or "claude-haiku-4-5-20251001"
         return AnthropicAdapter(
             api_key=settings.anthropic_api_key.get_secret_value(),
-            model=model,
+            model=paid_model,
         )
     if settings.llm_provider == LLMProvider.GEMINI:
         if settings.gemini_api_key is None:
             raise ConfigurationError("GEMINI_API_KEY is required for LLM_PROVIDER=gemini")
-        model = settings.llm_model or "gemini-2.0-flash"
         return GeminiAdapter(
             api_key=settings.gemini_api_key.get_secret_value(),
-            model=model,
+            model=paid_model,
         )
     msg = f"LLM provider {settings.llm_provider!r} is not yet supported."  # type: ignore[unreachable]
     raise NotImplementedError(msg)

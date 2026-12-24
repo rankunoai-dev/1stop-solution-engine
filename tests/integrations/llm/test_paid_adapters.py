@@ -77,7 +77,7 @@ class TestAnthropicAdapter:
 class TestGeminiAdapter:
     def test_satisfies_protocol(self) -> None:
         assert isinstance(
-            GeminiAdapter(api_key="gem-test", model="gemini-2.0-flash"),
+            GeminiAdapter(api_key="gem-test", model="gemini-3.5-flash-lite"),
             LLMProvider,
         )
 
@@ -87,15 +87,19 @@ class TestGeminiAdapter:
         ev2 = json.dumps(
             {
                 "candidates": [{"content": {"parts": [{"text": "there"}]}}],
-                "usageMetadata": {"promptTokenCount": 2000, "candidatesTokenCount": 1000},
+                "usageMetadata": {
+                    "promptTokenCount": 2000,
+                    "candidatesTokenCount": 900,
+                    "thoughtsTokenCount": 100,
+                },
             }
         )
         sse_body = f"data: {ev1}\n\ndata: {ev2}\n\n"
-        respx.post(f"{GEMINI_BASE_URL}/v1beta/models/gemini-2.0-flash:streamGenerateContent").mock(
-            return_value=httpx.Response(200, text=sse_body)
-        )
+        route = respx.post(
+            f"{GEMINI_BASE_URL}/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent"
+        ).mock(return_value=httpx.Response(200, text=sse_body))
 
-        adapter = GeminiAdapter(api_key="gem-test", model="gemini-2.0-flash")
+        adapter = GeminiAdapter(api_key="gem-test", model="gemini-3.5-flash-lite")
         chunks = [
             d.text
             async for d in adapter.stream(
@@ -105,6 +109,9 @@ class TestGeminiAdapter:
         await adapter.aclose()
 
         assert "".join(chunks) == "Hi there"
+        request = route.calls.last.request
+        assert "gem-test" not in str(request.url)
+        assert request.headers["x-goog-api-key"] == "gem-test"
         usage = await adapter.get_usage()
         assert usage.input_tokens == 2000
         assert usage.output_tokens == 1000
@@ -122,7 +129,7 @@ class TestBuildProvider:
         s_gem = MagicMock()
         s_gem.llm_provider = SettingsProvider.GEMINI
         s_gem.gemini_api_key = SecretStr("gem-key")
-        s_gem.llm_model = "gemini-2.0-flash"
+        s_gem.llm_model = "gemini-3.5-flash-lite"
         assert isinstance(_build_provider(s_gem), GeminiAdapter)
 
     def test_missing_api_key_raises_configuration_error(self) -> None:
@@ -131,3 +138,19 @@ class TestBuildProvider:
         s.anthropic_api_key = None
         with pytest.raises(ConfigurationError, match="ANTHROPIC_API_KEY"):
             _build_provider(s)
+
+    @pytest.mark.parametrize("provider", [SettingsProvider.ANTHROPIC, SettingsProvider.GEMINI])
+    def test_paid_provider_needs_a_model(self, provider: SettingsProvider) -> None:
+        s = MagicMock()
+        s.llm_provider = provider
+        s.llm_model = None
+        with pytest.raises(ConfigurationError, match="LLM_MODEL"):
+            _build_provider(s)
+
+
+def test_anthropic_request_has_no_temperature() -> None:
+    adapter = AnthropicAdapter(api_key="sk-test", model="claude-haiku-4-5")
+    payload = adapter._build_payload(  # noqa: SLF001
+        [Message(role="user", content="hi")], max_tokens=10
+    )
+    assert "temperature" not in payload

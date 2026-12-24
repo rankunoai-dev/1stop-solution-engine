@@ -83,14 +83,19 @@ class GeminiAdapter:
     ) -> AsyncGenerator[Delta, None]:
         """Yield streamed text deltas from Gemini SSE."""
         url = f"{self._base_url}/v1beta/models/{self._model}:streamGenerateContent"
-        params = {"alt": "sse", "key": self._api_key}
+        # The key goes in a header: httpx puts the full URL in its error messages,
+        # so a key in the query string would end up in logs and llm_calls.
+        params = {"alt": "sse"}
+        headers = {"x-goog-api-key": self._api_key}
         payload = self._build_payload(messages, max_tokens=max_tokens, temperature=temperature)
         in_tokens = 0
         out_tokens = 0
         self._usage_counts.set((0, 0))
 
         try:
-            async with self._client.stream("POST", url, params=params, json=payload) as resp:
+            async with self._client.stream(
+                "POST", url, params=params, headers=headers, json=payload
+            ) as resp:
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):
@@ -115,7 +120,10 @@ class GeminiAdapter:
                     if "promptTokenCount" in meta:
                         in_tokens = int(meta.get("promptTokenCount") or 0)
                     if "candidatesTokenCount" in meta:
-                        out_tokens = int(meta.get("candidatesTokenCount") or 0)
+                        # Thinking tokens are billed as output but counted apart.
+                        out_tokens = int(meta.get("candidatesTokenCount") or 0) + int(
+                            meta.get("thoughtsTokenCount") or 0
+                        )
         except httpx.HTTPError as exc:
             raise IntegrationError("gemini", str(exc)) from exc
         finally:

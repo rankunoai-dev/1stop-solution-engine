@@ -54,7 +54,6 @@ class AnthropicAdapter:
         messages: list[Message],
         *,
         max_tokens: int,
-        temperature: float,
     ) -> dict[str, Any]:
         system_parts = [m.content for m in messages if m.role == "system"]
         chat_messages = [
@@ -63,7 +62,6 @@ class AnthropicAdapter:
         payload: dict[str, Any] = {
             "model": self._model,
             "max_tokens": max_tokens,
-            "temperature": temperature,
             "stream": True,
             "messages": chat_messages,
         }
@@ -78,14 +76,19 @@ class AnthropicAdapter:
         max_tokens: int = 1024,
         temperature: float = 0.7,
     ) -> AsyncGenerator[Delta, None]:
-        """Yield streamed text deltas from Anthropic Messages SSE."""
+        """Yield streamed text deltas from Anthropic Messages SSE.
+
+        *temperature* is accepted for the shared interface but not sent: current
+        Claude models answer 400 to anything but the default.
+        """
+        _ = temperature
         url = f"{self._base_url}/v1/messages"
         headers = {
             "x-api-key": self._api_key,
             "anthropic-version": ANTHROPIC_VERSION,
             "content-type": "application/json",
         }
-        payload = self._build_payload(messages, max_tokens=max_tokens, temperature=temperature)
+        payload = self._build_payload(messages, max_tokens=max_tokens)
         in_tokens = 0
         out_tokens = 0
         self._usage_counts.set((0, 0))
