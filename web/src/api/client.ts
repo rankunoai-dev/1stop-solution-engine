@@ -20,7 +20,11 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const res = await fetch(BASE + path, { ...init, credentials: 'include', headers })
   if (res.status === 401) {
-    window.location.href = '/login'
+    // Avoid infinite full-page reload loops when probing /me or already on /login.
+    // ProtectedRoute and AdminRoute handle SPA navigation when user is null.
+    if (path !== '/me' && window.location.pathname !== '/login') {
+      window.location.href = '/login'
+    }
     throw new Error('Unauthenticated')
   }
   if (!res.ok) {

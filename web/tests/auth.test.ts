@@ -45,8 +45,20 @@ describe('LoginPage', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows email input in step 1', () => {
+  it('shows email input in step 1', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: () => Promise.resolve({ detail: 'Not authenticated' }),
+      statusText: 'Unauthorized',
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
     renderLoginPage()
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
     expect(screen.getByLabelText(/email address/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /send code/i })).toBeInTheDocument()
   })
@@ -163,5 +175,71 @@ describe('LoginPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/invalid or expired code/i)).toBeInTheDocument()
     })
+  })
+})
+
+describe('apiFetch 401 redirect guard', () => {
+  const originalLocation = window.location
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: originalLocation,
+    })
+    vi.unstubAllGlobals()
+  })
+
+  function stubLocation(pathname: string) {
+    const setHref = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        pathname,
+        get href() {
+          return `http://localhost${pathname}`
+        },
+        set href(val: string) {
+          setHref(val)
+        },
+      },
+    })
+    return setHref
+  }
+
+  function stub401() {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: () => Promise.resolve({ detail: 'Not authenticated' }),
+        statusText: 'Unauthorized',
+      }),
+    )
+  }
+
+  it('does not redirect when /me returns 401 on a protected route', async () => {
+    const setHref = stubLocation('/chat')
+    stub401()
+
+    await expect(client.api.me()).rejects.toThrow('Unauthenticated')
+    expect(setHref).not.toHaveBeenCalled()
+  })
+
+  it('does not redirect when already on /login', async () => {
+    const setHref = stubLocation('/login')
+    stub401()
+
+    await expect(client.api.listTools()).rejects.toThrow('Unauthenticated')
+    expect(setHref).not.toHaveBeenCalled()
+  })
+
+  it('redirects once to /login when a non-/me call returns 401 on a protected route', async () => {
+    const setHref = stubLocation('/chat')
+    stub401()
+
+    await expect(client.api.listTools()).rejects.toThrow('Unauthenticated')
+    expect(setHref).toHaveBeenCalledTimes(1)
+    expect(setHref).toHaveBeenCalledWith('/login')
   })
 })
