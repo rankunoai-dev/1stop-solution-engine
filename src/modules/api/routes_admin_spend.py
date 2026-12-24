@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
 from src.modules.platform.auth import UserRow
-from src.modules.platform.spend import PersistedSpendGuard
+from src.modules.platform.spend import SPEND_CAPS_KEY, PersistedSpendGuard
 from src.modules.platform.tables import t_audit_log, t_feedback, t_settings_kv
 
 __all__ = ["router_admin_spend"]
@@ -155,7 +155,7 @@ async def update_spend_caps(
         "month_cap_usd": body.month_cap_usd,
     }
     ins = pg_insert(t_settings_kv).values(
-        key="spend_caps",
+        key=SPEND_CAPS_KEY,
         value=value,
         updated_by=admin.id,
     )
