@@ -46,32 +46,30 @@ async def _upsert_tool(
     space_id: uuid.UUID,
     row: RegistryRow,
 ) -> uuid.UUID:
-    ins = pg_insert(t_tools).values(
-        space_id=space_id,
-        slug=row.slug,
-        name=row.name,
-        summary=row.summary,
-        status=row.status,
-        is_stable=row.is_stable,
-        author_name=row.author_name,
-        author_email=row.author_email,
-        maintainer_email=row.maintainer_email,
-        registry_row_key=row.row_key,
+    given = {
+        key: value
+        for key, value in {
+            "summary": row.summary,
+            "status": row.status,
+            "is_stable": row.is_stable,
+            "author_name": row.author_name,
+            "author_email": row.author_email,
+            "maintainer_email": row.maintainer_email,
+        }.items()
+        if value is not None
+    }
+    # Blank cells are left out: new tools get the column defaults and existing
+    # tools keep what they have.
+    given |= {"name": row.name, "registry_row_key": row.row_key}
+    stmt = (
+        pg_insert(t_tools)
+        .values(space_id=space_id, slug=row.slug, **given)
+        .on_conflict_do_update(
+            index_elements=["slug"],
+            set_={**given, "updated_at": sa.text("now()")},
+        )
+        .returning(t_tools.c.id)
     )
-    stmt = ins.on_conflict_do_update(
-        index_elements=["space_id", "slug"],
-        set_={
-            "name": ins.excluded.name,
-            "summary": ins.excluded.summary,
-            "status": ins.excluded.status,
-            "is_stable": ins.excluded.is_stable,
-            "author_name": ins.excluded.author_name,
-            "author_email": ins.excluded.author_email,
-            "maintainer_email": ins.excluded.maintainer_email,
-            "registry_row_key": ins.excluded.registry_row_key,
-            "updated_at": sa.text("now()"),
-        },
-    ).returning(t_tools.c.id)
     res = await conn.execute(stmt)
     return cast(uuid.UUID, res.scalar_one())
 
@@ -81,25 +79,36 @@ async def _ensure_github_source(
     space_id: uuid.UUID,
     tool_id: uuid.UUID,
     repo: str,
-    branch: str,
+    branch: str | None,
 ) -> bool:
+    """Create or update the tool's repo source; return whether anything changed."""
     existing = await conn.execute(
-        sa.select(t_sources.c.id)
+        sa.select(t_sources.c.id, t_sources.c.locator)
         .where(
-            t_sources.c.space_id == space_id,
             t_sources.c.tool_id == tool_id,
             t_sources.c.kind == "github_repo",
         )
         .limit(1)
     )
-    if existing.scalar_one_or_none() is not None:
-        return False
+    source = existing.mappings().fetchone()
+    if source is not None:
+        old = dict(source["locator"] or {})
+        new = {**old, "repo": repo, "branch": branch or old.get("branch") or "main"}
+        if new == old:
+            return False
+        # Forget the old revision so the next sync reads the new repo or branch.
+        await conn.execute(
+            sa.update(t_sources)
+            .where(t_sources.c.id == source["id"])
+            .values(locator=new, last_revision=None, updated_at=sa.text("now()"))
+        )
+        return True
     await conn.execute(
         sa.insert(t_sources).values(
             space_id=space_id,
             tool_id=tool_id,
             kind="github_repo",
-            locator={"repo": repo, "branch": branch},
+            locator={"repo": repo, "branch": branch or "main"},
             status="active",
         )
     )
@@ -154,21 +163,21 @@ async def _handle_registry_sync(job: jobs.ClaimedJob) -> None:
     """Job handler for ``registry.sync`` jobs carrying optional ``csv`` payload."""
     csv_text = job.payload.get("csv")
     if not isinstance(csv_text, str) or not csv_text.strip():
-        _logger.warning("registry.sync job=%s: Drive fetch not configured / no CSV payload", job.id)
-        return
+        msg = "registry.sync needs a 'csv' payload; the Google Drive download is not built yet"
+        raise ValueError(msg)
 
     from src.modules.platform.db import transaction  # noqa: PLC0415
 
     async with transaction() as conn:
         source_res = await conn.execute(
             sa.select(t_sources.c.id, t_sources.c.space_id)
-            .where(t_sources.c.kind == "gdrive_registry")
+            .where(t_sources.c.kind == "drive_registry")
             .limit(1)
         )
         source_row = source_res.mappings().fetchone()
         if source_row is None:
-            _logger.warning("registry.sync job=%s: no gdrive_registry source configured", job.id)
-            return
+            msg = "no source of kind 'drive_registry' exists"
+            raise LookupError(msg)
         result = await sync_registry_csv(
             conn,
             uuid.UUID(str(source_row["space_id"])),

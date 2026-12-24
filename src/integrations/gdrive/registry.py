@@ -21,6 +21,26 @@ __all__ = [
 ]
 
 _NON_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_REPO_RE = re.compile(
+    r"^(?:(?:https?://|ssh://)?(?:git@)?(?:www\.)?github\.com[/:])?"
+    r"(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?(?:/.*)?$"
+)
+
+# Words people use in the sheet -> the values the ``tools`` table accepts.
+_STATUSES = {
+    "active": "active",
+    "live": "active",
+    "production": "active",
+    "in_development": "in_development",
+    "development": "in_development",
+    "dev": "in_development",
+    "wip": "in_development",
+    "in_progress": "in_development",
+    "beta": "in_development",
+    "deprecated": "deprecated",
+    "archived": "archived",
+    "retired": "archived",
+}
 
 
 def slugify_tool_name(name: str) -> str:
@@ -31,16 +51,19 @@ def slugify_tool_name(name: str) -> str:
 
 @dataclass(frozen=True)
 class RegistryRow:
-    """One validated row from the shared tool registry spreadsheet."""
+    """One validated row from the shared tool registry spreadsheet.
+
+    ``None`` means the cell was blank, so a sync keeps the stored value.
+    """
 
     row_key: str
     slug: str
     name: str
     summary: str | None = None
     repo: str | None = None
-    branch: str = "main"
-    status: str = "active"
-    is_stable: bool = False
+    branch: str | None = None
+    status: str | None = None
+    is_stable: bool | None = None
     author_name: str | None = None
     author_email: str | None = None
     maintainer_email: str | None = None
@@ -110,14 +133,22 @@ def parse_registry_csv(csv_text: str) -> RegistryParseResult:
             continue
         seen_slugs.add(slug)
 
-        repo = _first_present(normalised, "repo", "github_repo") or None
-        branch = _first_present(normalised, "branch") or "main"
-        status = (_first_present(normalised, "status") or "active").lower()
+        raw_repo = _first_present(normalised, "repo", "github_repo")
+        match = _REPO_RE.match(raw_repo) if raw_repo else None
+        repo = match.group("repo") if match else None
+        if raw_repo and repo is None:
+            result.issues.append(f"Row {idx}: '{raw_repo}' is not a GitHub repo; ignored.")
+        branch = _first_present(normalised, "branch") or None
+        raw_status = _first_present(normalised, "status")
+        status = _STATUSES.get(re.sub(r"[\s-]+", "_", raw_status.lower()))
+        if raw_status and status is None:
+            result.issues.append(f"Row {idx}: unknown status '{raw_status}'; ignored.")
         summary = _first_present(normalised, "summary", "description") or None
         author_name = _first_present(normalised, "author_name") or None
         author_email = _first_present(normalised, "author_email").lower() or None
         maintainer_email = _first_present(normalised, "maintainer_email").lower() or None
-        is_stable = _parse_bool(_first_present(normalised, "is_stable", "stable"))
+        raw_stable = _first_present(normalised, "is_stable", "stable")
+        is_stable = _parse_bool(raw_stable) if raw_stable else None
 
         result.rows.append(
             RegistryRow(
