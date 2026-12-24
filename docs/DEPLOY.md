@@ -67,7 +67,7 @@ committed to the repository.
 | `SMTP_PASSWORD` | Gmail App Password **(secret)** | 16-character code from Google Account settings |
 | `SMTP_FROM` | From address shown in login-code emails | `noreply@rankuno.com` |
 | `LLM_PROVIDER` | Which LLM backend to use | `ollama` (free, local) or `anthropic` / `gemini` for the pilot |
-| `LLM_MODEL` | Model name for the configured provider | `llama3.2` for Ollama; `claude-haiku-4-5` for Anthropic |
+| `LLM_MODEL` | Model name for the configured provider. Required for paid providers, and it must have a price in `src/integrations/llm/pricing.py` | `llama3.2` for Ollama; `claude-haiku-4-5` for Anthropic |
 | `OLLAMA_BASE_URL` | URL of the Ollama server (only when `LLM_PROVIDER=ollama`) | `http://your-ollama-host:11434` |
 | `ANTHROPIC_API_KEY` | Anthropic API key (only when `LLM_PROVIDER=anthropic`) **(secret)** | From console.anthropic.com |
 | `GEMINI_API_KEY` | Google Gemini API key (only when `LLM_PROVIDER=gemini`) **(secret)** | From aistudio.google.com |

@@ -235,8 +235,8 @@ class TestBuildProvider:
 
     def test_raises_for_unsupported_provider(self) -> None:
         settings = MagicMock(spec=OneStopSettings)
-        settings.llm_provider = LLMProvider.ANTHROPIC
-        settings.llm_model = "claude-3"
+        settings.llm_provider = "unknown-provider"
+        settings.llm_model = "foo"
 
         with pytest.raises(NotImplementedError):
             _build_provider(settings)
