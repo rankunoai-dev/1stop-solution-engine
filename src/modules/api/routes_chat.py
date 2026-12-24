@@ -131,6 +131,20 @@ async def chat(
                 )
                 return
 
+            if request.scope_tool_id is not None:
+                # An old link or bookmark can name a tool that is gone.
+                tool = await conn.execute(
+                    sa.select(t_tools.c.id).where(t_tools.c.id == request.scope_tool_id)
+                )
+                if tool.scalar_one_or_none() is None:
+                    yield encode_sse(
+                        ErrorEvent(
+                            code="unknown_tool",
+                            detail="This tool no longer exists. Please pick another one.",
+                        )
+                    )
+                    return
+
             session_id: uuid.UUID | None = None
             if raw_token:
                 token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
