@@ -211,14 +211,13 @@ async def _sync_github(
 
     settings = get_onestop_settings()
     if settings.github_token is None:
-        _logger.error("GITHUB_TOKEN not configured; cannot sync source %s", source_id)
-        return
+        _logger.warning("GITHUB_TOKEN not set; source %s must be a public repo", source_id)
 
     locator: dict[str, Any] = source.get("locator") or {}
     repo: str | None = locator.get("repo")
     if not repo:
-        _logger.error("source %s locator missing 'repo' key: %r", source_id, locator)
-        return
+        msg = f"source {source_id} has no 'repo' in its locator"
+        raise ValueError(msg)
 
     class _GitleaksScanner:
         """Adapt GitleaksRunner findings to the ingestion ScanHit contract."""
@@ -233,7 +232,7 @@ async def _sync_github(
             ]
 
     provider = GitHubContentProvider(
-        token=settings.github_token.get_secret_value(),
+        token=settings.github_token.get_secret_value() if settings.github_token else None,
         repo=repo,
         branch=locator.get("branch", "main"),
     )

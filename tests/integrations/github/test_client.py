@@ -107,6 +107,19 @@ class TestCurrentRevision:
             with pytest.raises(IntegrationError, match="not found"):
                 provider.current_revision()
 
+    def test_401_names_the_token_and_is_not_retried(self, provider: GitHubContentProvider) -> None:
+        with respx.mock:
+            route = respx.get(COMMITS_URL).mock(return_value=httpx.Response(401))
+            with pytest.raises(PermissionError, match="GITHUB_TOKEN"):
+                provider.current_revision()
+            assert route.call_count == 1
+
+    def test_no_token_sends_no_authorization_header(self) -> None:
+        with respx.mock:
+            route = respx.get(COMMITS_URL).mock(return_value=_commits_mock())
+            GitHubContentProvider(token=None, repo=REPO, branch=BRANCH).current_revision()
+            assert "authorization" not in route.calls.last.request.headers
+
     def test_403_raises_integration_error(self, provider: GitHubContentProvider) -> None:
         with respx.mock:
             respx.get(COMMITS_URL).mock(return_value=httpx.Response(403, text="Forbidden"))

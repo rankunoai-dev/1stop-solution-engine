@@ -74,22 +74,25 @@ class GitHubContentProvider:
     """ContentProvider backed by the GitHub REST API.
 
     Args:
-        token:  Personal access token or GitHub App installation token.
+        token:  Personal access token or GitHub App installation token.  Without
+                one, only public repos can be read (60 requests an hour).
         repo:   Owner-and-repo slug, e.g. ``"acme/internal-docs"``.
         branch: Default branch to sync; defaults to ``"main"``.
     """
 
-    def __init__(self, token: str, repo: str, branch: str = "main") -> None:
+    def __init__(self, token: str | None, repo: str, branch: str = "main") -> None:
         """Initialise the provider; does not make any API calls until the first method call."""
         self._repo = repo
         self._branch = branch
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         self._client = httpx.Client(
             base_url="https://api.github.com",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
+            headers=headers,
             timeout=httpx.Timeout(30.0, connect=10.0),
         )
         self._revision: str | None = None
@@ -211,6 +214,8 @@ class GitHubContentProvider:
                 r = self._client.get(path, params=params or None)
             except httpx.RequestError as exc:
                 raise IntegrationError("github", str(exc)) from exc
+            if r.status_code == 401:
+                raise PermissionError("GitHub rejected GITHUB_TOKEN: it is wrong or has expired")
             if r.status_code == 429:
                 # Respect GitHub's Retry-After header when present.
                 retry_after = float(r.headers.get("retry-after", "60"))
