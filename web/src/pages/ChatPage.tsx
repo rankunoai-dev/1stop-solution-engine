@@ -6,17 +6,13 @@ import { SourcesPanel } from '../components/SourcesPanel'
 import { FeedbackBar } from '../components/FeedbackBar'
 import { streamChat } from '../api/sse'
 import { api } from '../api/client'
-import type { SSEEvent, SourceItem, ToolRow } from '../api/types'
-
-interface Citation {
-  label: number
-  chunk_id: string
-  tool: string
-  title: string
-  path: string
-  heading_path: string[]
-  doc_date: string | null
-}
+import type {
+  CitationItem,
+  ConversationSummary,
+  SSEEvent,
+  SourceItem,
+  ToolRow,
+} from '../api/types'
 
 interface Message {
   id: string
@@ -25,8 +21,9 @@ interface Message {
   isError: boolean
   abstained: boolean
   capReached: boolean
+  capScope: string | null
   sources: SourceItem[]
-  citations: Citation[]
+  citations: CitationItem[]
   messageId: string | null
   conversationId: string | null
   sourcesOpen: boolean
@@ -37,9 +34,10 @@ interface PendingState {
   statusLabel: string
   conversationId: string | null
   sources: SourceItem[]
-  citations: Citation[]
+  citations: CitationItem[]
   abstained: boolean
   capReached: boolean
+  capScope: string | null
 }
 
 function makeUserMessage(text: string): Message {
@@ -50,6 +48,7 @@ function makeUserMessage(text: string): Message {
     isError: false,
     abstained: false,
     capReached: false,
+    capScope: null,
     sources: [],
     citations: [],
     messageId: null,
@@ -58,10 +57,21 @@ function makeUserMessage(text: string): Message {
   }
 }
 
+function fmtConversationDate(iso: string | null): string {
+  if (!iso) return 'Conversation'
+  return new Date(iso).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 export function ChatPage() {
   const [searchParams] = useSearchParams()
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState<PendingState | null>(null)
+  const pendingRef = useRef<PendingState | null>(null)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null)
@@ -69,15 +79,78 @@ export function ChatPage() {
     searchParams.get('tool'),
   )
   const [tools, setTools] = useState<ToolRow[]>([])
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [conversations, setConversations] = useState<ConversationSummary[]>([])
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+
+  const updatePending = useCallback(
+    (updater: (prev: PendingState | null) => PendingState | null) => {
+      const next = updater(pendingRef.current)
+      pendingRef.current = next
+      setPending(next)
+    },
+    [],
+  )
+
+  const refreshHistory = useCallback(() => {
+    api
+      .listConversations()
+      .then((list) => {
+        setConversations(list)
+        setHistoryError(null)
+      })
+      .catch(() => {
+        setHistoryError('Failed to load history.')
+      })
+  }, [])
 
   useEffect(() => {
     api.listTools().then(setTools).catch(() => { /* tools selector is optional */ })
-  }, [])
+    refreshHistory()
+  }, [refreshHistory])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, pending])
+
+  function handleNewChat() {
+    if (sending) return
+    pendingRef.current = null
+    setPending(null)
+    setMessages([])
+    setCurrentConversationId(null)
+    setInput('')
+  }
+
+  async function handleSelectConversation(convId: string) {
+    if (sending) return
+    try {
+      const detail = await api.getConversation(convId)
+      pendingRef.current = null
+      setPending(null)
+      setCurrentConversationId(detail.id)
+      setMessages(
+        detail.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          text: m.content ?? '',
+          isError: false,
+          abstained: m.abstained,
+          capReached: false,
+          capScope: null,
+          sources: [],
+          citations: m.citations ?? [],
+          messageId: m.role === 'assistant' ? m.id : null,
+          conversationId: detail.id,
+          sourcesOpen: false,
+        })),
+      )
+      setHistoryOpen(false)
+    } catch {
+      setHistoryError('Failed to open conversation.')
+    }
+  }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -97,21 +170,21 @@ export function ChatPage() {
   function handleSSEEvent(event: SSEEvent) {
     switch (event.type) {
       case 'status':
-        setPending((p) =>
+        updatePending((p) =>
           p !== null
             ? { ...p, statusLabel: event.state, conversationId: event.conversation_id }
             : null,
         )
         break
       case 'sources':
-        setPending((p) =>
+        updatePending((p) =>
           p !== null
             ? { ...p, sources: event.items, conversationId: event.conversation_id }
             : null,
         )
         break
       case 'citation':
-        setPending((p) =>
+        updatePending((p) =>
           p !== null
             ? {
                 ...p,
@@ -133,21 +206,26 @@ export function ChatPage() {
         )
         break
       case 'abstain':
-        setPending((p) =>
+        updatePending((p) =>
           p !== null
             ? { ...p, abstained: true, conversationId: event.conversation_id }
             : null,
         )
         break
       case 'cap_reached':
-        setPending((p) =>
+        updatePending((p) =>
           p !== null
-            ? { ...p, capReached: true, conversationId: event.conversation_id }
+            ? {
+                ...p,
+                capReached: true,
+                capScope: event.scope,
+                conversationId: event.conversation_id,
+              }
             : null,
         )
         break
       case 'token':
-        setPending((p) =>
+        updatePending((p) =>
           p !== null
             ? {
                 ...p,
@@ -158,31 +236,37 @@ export function ChatPage() {
             : null,
         )
         break
-      case 'done':
+      case 'done': {
+        // Read snapshot from ref and update pending & messages as sibling state
+        // updates so React StrictMode never appends the assistant reply twice.
+        const finished = pendingRef.current
+        pendingRef.current = null
+        setPending(null)
         setCurrentConversationId(event.conversation_id)
-        setPending((p) => {
-          if (p !== null) {
-            setMessages((msgs) => [
-              ...msgs,
-              {
-                id: crypto.randomUUID(),
-                role: 'assistant',
-                text: p.text,
-                isError: false,
-                abstained: p.abstained,
-                capReached: p.capReached,
-                sources: p.sources,
-                citations: p.citations,
-                messageId: event.message_id,
-                conversationId: event.conversation_id,
-                sourcesOpen: false,
-              },
-            ])
-          }
-          return null
-        })
+        if (finished !== null) {
+          setMessages((msgs) => [
+            ...msgs,
+            {
+              id: crypto.randomUUID(),
+              role: 'assistant',
+              text: finished.text,
+              isError: false,
+              abstained: finished.abstained,
+              capReached: finished.capReached,
+              capScope: finished.capScope,
+              sources: finished.sources,
+              citations: finished.citations,
+              messageId: event.message_id || null,
+              conversationId: event.conversation_id,
+              sourcesOpen: false,
+            },
+          ])
+        }
+        refreshHistory()
         break
+      }
       case 'error':
+        pendingRef.current = null
         setPending(null)
         setMessages((prev) => [
           ...prev,
@@ -193,6 +277,7 @@ export function ChatPage() {
             isError: true,
             abstained: false,
             capReached: false,
+            capScope: null,
             sources: [],
             citations: [],
             messageId: null,
@@ -211,7 +296,7 @@ export function ChatPage() {
     setSending(true)
 
     setMessages((prev) => [...prev, makeUserMessage(text)])
-    setPending({
+    const initialPending: PendingState = {
       text: '',
       statusLabel: 'connecting…',
       conversationId: currentConversationId,
@@ -219,7 +304,10 @@ export function ChatPage() {
       citations: [],
       abstained: false,
       capReached: false,
-    })
+      capScope: null,
+    }
+    pendingRef.current = initialPending
+    setPending(initialPending)
 
     try {
       for await (const event of streamChat(text, {
@@ -229,6 +317,7 @@ export function ChatPage() {
         handleSSEEvent(event)
       }
     } catch {
+      pendingRef.current = null
       setPending(null)
       setMessages((prev) => [
         ...prev,
@@ -239,6 +328,7 @@ export function ChatPage() {
           isError: true,
           abstained: false,
           capReached: false,
+          capScope: null,
           sources: [],
           citations: [],
           messageId: null,
@@ -255,25 +345,68 @@ export function ChatPage() {
     <div className="page-shell">
       <NavBar />
       <div className="chat-page">
-        {tools.length > 0 && (
-          <div className="chat-tool-bar">
-            <label htmlFor="tool-select" className="chat-tool-bar__label">
-              Filter by tool:
-            </label>
-            <select
-              id="tool-select"
-              className="form-select"
-              value={selectedToolId ?? ''}
-              onChange={(e) => setSelectedToolId(e.target.value || null)}
-            >
-              <option value="">All tools</option>
-              {tools.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="chat-tool-bar">
+          <button
+            type="button"
+            className="btn btn--sm btn--secondary"
+            onClick={() => setHistoryOpen((o) => !o)}
+          >
+            {historyOpen ? 'Hide history' : 'History'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm btn--secondary"
+            onClick={handleNewChat}
+            disabled={sending}
+          >
+            + New chat
+          </button>
+          {tools.length > 0 && (
+            <>
+              <label htmlFor="tool-select" className="chat-tool-bar__label">
+                Filter by tool:
+              </label>
+              <select
+                id="tool-select"
+                className="form-select"
+                value={selectedToolId ?? ''}
+                onChange={(e) => setSelectedToolId(e.target.value || null)}
+              >
+                <option value="">All tools</option>
+                {tools.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
+        {historyOpen && (
+          <aside className="chat-history" aria-label="Conversation history">
+            {historyError !== null && (
+              <p className="form-error">{historyError}</p>
+            )}
+            {conversations.length === 0 && historyError === null && (
+              <p className="chat-history__empty">No past conversations yet.</p>
+            )}
+            {conversations.length > 0 && (
+              <ul className="chat-history__list">
+                {conversations.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className={`chat-history__item${c.id === currentConversationId ? ' active' : ''}`}
+                      onClick={() => { void handleSelectConversation(c.id) }}
+                      disabled={sending}
+                    >
+                      {fmtConversationDate(c.last_message_at ?? c.created_at)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
         )}
         <div className="chat-messages">
           {messages.length === 0 && pending === null && (
@@ -287,6 +420,8 @@ export function ChatPage() {
                 isError={m.isError}
                 abstained={m.abstained}
                 capReached={m.capReached}
+                capScope={m.capScope}
+                citations={m.citations}
               />
               {m.role === 'assistant' && m.sources.length > 0 && (
                 <SourcesPanel
@@ -313,6 +448,8 @@ export function ChatPage() {
               statusLabel={pending.statusLabel}
               abstained={pending.abstained}
               capReached={pending.capReached}
+              capScope={pending.capScope}
+              citations={pending.citations}
             />
           )}
           <div ref={bottomRef} />

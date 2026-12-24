@@ -25,15 +25,29 @@ describe('FeedbackBar', () => {
     render(<FeedbackBar messageId="msg-1" conversationId="conv-1" />)
     fireEvent.click(screen.getByLabelText('Thumbs up'))
     await waitFor(() => {
-      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 1, undefined)
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 1)
     })
   })
 
-  it('calls submitFeedback with rating -1 on thumbs down click', async () => {
+  it('opens optional reason box on thumbs down and submits without reason', async () => {
     render(<FeedbackBar messageId="msg-1" conversationId="conv-1" />)
     fireEvent.click(screen.getByLabelText('Thumbs down'))
+    expect(screen.getByLabelText('Feedback reason')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => {
-      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', -1, undefined)
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', -1)
+    })
+  })
+
+  it('submits optional reason text on thumbs down', async () => {
+    render(<FeedbackBar messageId="msg-1" conversationId="conv-1" />)
+    fireEvent.click(screen.getByLabelText('Thumbs down'))
+    fireEvent.change(screen.getByLabelText('Feedback reason'), {
+      target: { value: 'Outdated deploy steps' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => {
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', -1, 'Outdated deploy steps')
     })
   })
 
@@ -50,7 +64,6 @@ describe('FeedbackBar', () => {
     const btn = screen.getByLabelText('Thumbs up')
     fireEvent.click(btn)
     await waitFor(() => screen.getByText(/thanks for your feedback/i))
-    // After submission the buttons are gone — clicking again would throw
     expect(screen.queryByLabelText('Thumbs up')).toBeNull()
     expect(api.submitFeedback).toHaveBeenCalledTimes(1)
   })
