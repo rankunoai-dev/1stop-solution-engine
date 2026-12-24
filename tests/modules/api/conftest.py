@@ -10,16 +10,19 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.app import create_app
 from src.modules.api.deps import get_db_conn
+from src.modules.platform.settings import reset_onestop_settings
 
 
 @pytest.fixture
-def api_app(db_conn: AsyncConnection):
+def api_app(db_conn: AsyncConnection, monkeypatch: pytest.MonkeyPatch):
     """Create a test FastAPI app with the DB connection overridden.
 
     Requests share the test's own connection, so they see the rows a test
     inserted and everything is rolled back afterwards.  Each request runs in a
     savepoint, which is undone when the request raises, as in production.
     """
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret-" + "x" * 32)
+    reset_onestop_settings()
     app = create_app()
 
     async def _override() -> AsyncGenerator[AsyncConnection, None]:
@@ -27,7 +30,8 @@ def api_app(db_conn: AsyncConnection):
             yield db_conn
 
     app.dependency_overrides[get_db_conn] = _override
-    return app
+    yield app
+    reset_onestop_settings()
 
 
 @pytest.fixture

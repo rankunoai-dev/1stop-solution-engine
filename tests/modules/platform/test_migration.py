@@ -160,7 +160,7 @@ async def test_upgrade_downgrade_upgrade(test_db_url: str):
         conn.commit()
     engine.dispose()
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0001")
 
     # Verify a key table exists after upgrade.
     engine2 = create_engine(test_db_url, poolclass=pool.NullPool)

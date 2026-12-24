@@ -338,7 +338,7 @@ class TestMigration0003:
 async def test_upgrade_downgrade_upgrade_r1(test_db_url: str):
     """Full round-trip including 0003.
 
-    After ``head``: 11 platform + 14 knowledge = 25 tables.
+    After ``head``: 11 platform + 14 knowledge + 1 feedback digest = 26 tables.
     After ``downgrade base``: schema is empty.
     Re-upgrade must succeed cleanly.
     """
@@ -368,7 +368,7 @@ async def test_upgrade_downgrade_upgrade_r1(test_db_url: str):
         )
         count = result.scalar()
     engine2.dispose()
-    assert count == 25, f"expected 25 tables after full upgrade, got {count}"
+    assert count == 26, f"expected 26 tables after full upgrade, got {count}"
 
     command.downgrade(cfg, "base")
 
