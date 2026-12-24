@@ -43,12 +43,15 @@ def _client_with_user(user: UserRow, *, override_csrf: bool = False) -> TestClie
 
 class TestChatAndFeedbackSecurity:
     def test_chat_requires_csrf(self) -> None:
-        client = _client_with_user(_make_user("staff"))
-        resp = client.post(
-            "/api/v1/chat",
-            json={"message": "hello"},
-            headers={"X-Session-Token": "tok"},
-        )
+        user = _make_user("staff")
+        client = _client_with_user(user)
+        # The chat route may call current_user directly instead of depending on it.
+        with patch("src.modules.api.deps.current_user", AsyncMock(return_value=user)):
+            resp = client.post(
+                "/api/v1/chat",
+                json={"message": "hello"},
+                headers={"X-Session-Token": "tok"},
+            )
         assert resp.status_code == 403
 
     def test_feedback_requires_csrf(self) -> None:
