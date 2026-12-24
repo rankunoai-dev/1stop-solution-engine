@@ -46,6 +46,10 @@ RUN pip install --no-cache-dir --upgrade pip \
  && pip install --no-cache-dir . \
  && python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')"
 
+# Run the code in /app, not the copy pip put in site-packages: the web app, the
+# prompts and the log folder are looked up relative to the code.
+ENV PYTHONPATH=/app
+
 # Copy built SPA from stage 1
 COPY --from=web-builder /web/dist ./web/dist
 
