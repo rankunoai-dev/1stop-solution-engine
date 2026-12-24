@@ -261,24 +261,31 @@ def _build_doc_user_message(
 
 
 def _build_provider(settings: OneStopSettings) -> LLMProviderProtocol:
-    """Return the configured LLM provider adapter.
+    """Return the configured LLM provider adapter (Ollama, Anthropic, or Gemini)."""
+    from src.core.errors import ConfigurationError  # noqa: PLC0415
+    from src.integrations.llm.anthropic_adapter import AnthropicAdapter  # noqa: PLC0415
+    from src.integrations.llm.gemini_adapter import GeminiAdapter  # noqa: PLC0415
 
-    Only Ollama is supported.  Other providers raise ``NotImplementedError``.
-
-    Args:
-        settings: Application settings with ``llm_provider`` and
-            ``ollama_base_url`` fields.
-
-    Returns:
-        An :class:`OllamaAdapter` instance.
-
-    Raises:
-        NotImplementedError: For any provider other than OLLAMA.
-    """
     if settings.llm_provider == LLMProvider.OLLAMA:
         model = settings.llm_model or "llama3.2"
         return OllamaAdapter(model=model, base_url=settings.ollama_base_url)
-    msg = f"LLM provider {settings.llm_provider!r} is not yet supported."
+    if settings.llm_provider == LLMProvider.ANTHROPIC:
+        if settings.anthropic_api_key is None:
+            raise ConfigurationError("ANTHROPIC_API_KEY is required for LLM_PROVIDER=anthropic")
+        model = settings.llm_model or "claude-haiku-4-5-20251001"
+        return AnthropicAdapter(
+            api_key=settings.anthropic_api_key.get_secret_value(),
+            model=model,
+        )
+    if settings.llm_provider == LLMProvider.GEMINI:
+        if settings.gemini_api_key is None:
+            raise ConfigurationError("GEMINI_API_KEY is required for LLM_PROVIDER=gemini")
+        model = settings.llm_model or "gemini-2.0-flash"
+        return GeminiAdapter(
+            api_key=settings.gemini_api_key.get_secret_value(),
+            model=model,
+        )
+    msg = f"LLM provider {settings.llm_provider!r} is not yet supported."  # type: ignore[unreachable]
     raise NotImplementedError(msg)
 
 
