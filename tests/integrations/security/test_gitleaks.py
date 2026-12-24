@@ -88,6 +88,15 @@ class TestGitleaksRunner:
 
         assert findings == [GitleaksFinding(path="docs/token.md", rule_id="github-pat", line=7)]
 
+    def test_missing_report_is_not_treated_as_clean(self) -> None:
+        done = MagicMock(returncode=0, stdout="", stderr="")
+        with (
+            patch("src.integrations.security.gitleaks.shutil.which", return_value="gitleaks"),
+            patch("src.integrations.security.gitleaks.subprocess.run", return_value=done),
+            pytest.raises(IntegrationError, match="No report"),
+        ):
+            GitleaksRunner().scan("a.md", "text")
+
     def test_timeout_raises_integration_error(self) -> None:
         runner = GitleaksRunner(timeout_s=5)
         with (

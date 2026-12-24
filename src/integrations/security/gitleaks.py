@@ -150,5 +150,6 @@ class GitleaksRunner:
                 raise IntegrationError("gitleaks", f"Scan failed (rc={proc.returncode}): {detail}")
 
             if not report.exists():
-                return []
+                # No report means no scan, which must not pass as "clean".
+                raise IntegrationError("gitleaks", f"No report was written for {path}")
             return parse_gitleaks_report(report.read_text(encoding="utf-8"), path)
