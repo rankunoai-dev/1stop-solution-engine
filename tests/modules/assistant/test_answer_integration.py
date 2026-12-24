@@ -1,0 +1,262 @@
+"""End-to-end checks of the chat pipeline against a real Postgres.
+
+Only the embedding model and the LLM are faked, so the search SQL, the cache,
+the spend rows and the feedback digest all run for real.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncGenerator
+from decimal import Decimal
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from src.integrations.llm.base import Delta, Usage
+from src.modules.assistant import answer
+from src.modules.platform.feedback_digest import _adjust_chunk_scores, _invalidate_caches
+from src.modules.platform.settings import OneStopSettings
+
+pytestmark = pytest.mark.integration
+
+_VECTOR = [1.0] + [0.0] * 383
+
+
+class _Embedder:
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        return [_VECTOR for _ in texts]
+
+
+class _Provider:
+    """Answers with one citation; optionally fails or stops half way."""
+
+    calls = 0
+    fail = False
+
+    async def count_tokens(self, messages: list[Any]) -> int:
+        return 10
+
+    async def stream(self, messages: list[Any], **_: Any) -> AsyncGenerator[Delta, None]:
+        type(self).calls += 1
+        yield Delta(text="The payroll key rotates ")
+        if self.fail:
+            raise RuntimeError("model went away")
+        yield Delta(text="monthly [1].")
+
+    async def get_usage(self) -> Usage:
+        return Usage(input_tokens=7, output_tokens=5, cost_usd=Decimal("0.001"))
+
+
+@pytest.fixture(autouse=True)
+def _fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_Provider, "calls", 0)
+    monkeypatch.setattr(_Provider, "fail", False)
+    monkeypatch.setattr(answer, "_get_embedder", lambda _s: _Embedder())
+    monkeypatch.setattr(answer, "_build_provider", lambda _s: _Provider())
+    monkeypatch.setattr(answer, "cost_usd", lambda *_a: Decimal("0.02"))
+
+
+class _World:
+    def __init__(self, conn: AsyncConnection) -> None:
+        self.conn = conn
+        self.space = uuid.uuid4()
+        self.tool = uuid.uuid4()
+        self.user = uuid.uuid4()
+        self.chunk = uuid.uuid4()
+        self.settings = OneStopSettings(_env_file=None)
+
+    async def sql(self, stmt: str, **params: Any) -> list[Any]:
+        result = await self.conn.execute(sa.text(stmt), params)
+        return list(result.fetchall()) if result.returns_rows else []
+
+    async def seed(self, *, restricted: bool) -> None:
+        src, doc, ver = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        await self.sql(
+            "INSERT INTO onestop.spaces (id, slug, name) VALUES (:i, :s, 'T')",
+            i=self.space,
+            s=f"t-{self.space}",
+        )
+        await self.sql(
+            "INSERT INTO onestop.users (id, email, role) VALUES (:i, :e, 'staff')",
+            i=self.user,
+            e=f"{self.user}@example.test",
+        )
+        await self.sql(
+            "INSERT INTO onestop.tools (id, space_id, slug, name) VALUES (:i, :s, :g, 'Payroll')",
+            i=self.tool,
+            s=self.space,
+            g=f"payroll-{self.tool}",
+        )
+        await self.sql(
+            "INSERT INTO onestop.sources (id, space_id, tool_id, kind)"
+            " VALUES (:i, :s, :t, 'github_repo')",
+            i=src,
+            s=self.space,
+            t=self.tool,
+        )
+        await self.sql(
+            "INSERT INTO onestop.documents"
+            " (id, source_id, space_id, tool_id, path, title, doc_type, restricted)"
+            " VALUES (:i, :src, :s, :t, 'pay.md', 'Payroll key', 'guide', :r)",
+            i=doc,
+            src=src,
+            s=self.space,
+            t=self.tool,
+            r=restricted,
+        )
+        await self.sql(
+            "INSERT INTO onestop.document_versions"
+            " (id, document_id, revision, content_hash, raw_content, byte_size)"
+            " VALUES (:i, :d, 'r1', 'h', 'x', 1)",
+            i=ver,
+            d=doc,
+        )
+        await self.sql(
+            "INSERT INTO onestop.chunks (id, document_version_id, space_id, tool_id, ordinal,"
+            " text, token_count, doc_type, restricted, embedding, embedding_model)"
+            " VALUES (:i, :v, :s, :t, 0, 'The payroll key rotates monthly.', 6, 'guide', :r,"
+            " CAST(:e AS vector), 'stub')",
+            i=self.chunk,
+            v=ver,
+            s=self.space,
+            t=self.tool,
+            r=restricted,
+            e=json.dumps(_VECTOR),
+        )
+
+    async def ask(self, question: str, *, is_admin: bool = False) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        async for raw in answer.answer_stream(
+            self.conn,
+            question,
+            None,
+            None,
+            self.user,
+            self.space,
+            settings=self.settings,
+            is_admin=is_admin,
+        ):
+            events.append(json.loads(raw.removeprefix("data: ").strip()))
+        return events
+
+    async def rate_down(self, message_id: str) -> None:
+        await self.sql(
+            "INSERT INTO onestop.feedback (message_id, user_id, rating) VALUES (:m, :u, -1)",
+            m=message_id,
+            u=self.user,
+        )
+
+
+@pytest.fixture
+async def world(db_conn: AsyncConnection) -> _World:
+    return _World(db_conn)
+
+
+def _of(events: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    return [e for e in events if e["type"] == kind]
+
+
+async def test_search_finds_document_and_records_spend(world: _World) -> None:
+    await world.seed(restricted=False)
+    events = await world.ask("when does the payroll key rotate")
+
+    assert _of(events, "citation")[0]["path"] == "pay.md"
+    rows = await world.sql(
+        "SELECT status, input_tokens, cost_usd FROM onestop.llm_calls WHERE conversation_id = :c",
+        c=events[-1]["conversation_id"],
+    )
+    assert [(r[0], r[1], float(r[2])) for r in rows] == [("ok", 7, 0.001)]
+
+
+async def test_restricted_answer_is_not_served_to_staff_from_cache(world: _World) -> None:
+    await world.seed(restricted=True)
+    admin = await world.ask("when does the payroll key rotate", is_admin=True)
+    staff = await world.ask("when does the payroll key rotate")
+
+    assert _of(admin, "citation")
+    assert _of(staff, "abstain")
+    assert not _of(staff, "token")
+
+
+async def test_cached_answer_is_dropped_once_its_source_is_restricted(world: _World) -> None:
+    await world.seed(restricted=False)
+    await world.ask("when does the payroll key rotate")
+    await world.sql("UPDATE onestop.chunks SET restricted = true WHERE id = :i", i=world.chunk)
+    assert _of(await world.ask("when does the payroll key rotate"), "abstain")
+
+
+async def test_cache_hit_keeps_sources_and_citations(world: _World) -> None:
+    await world.seed(restricted=False)
+    await world.ask("when does the payroll key rotate")
+    hit = await world.ask("when does the payroll key rotate")
+
+    assert _Provider.calls == 1
+    assert hit[-1]["cache_hit"] is True
+    assert _of(hit, "sources")[0]["items"][0]["tool"] == "Payroll"
+    assert _of(hit, "citation")[0]["chunk_id"] == str(world.chunk)
+    cited = await world.sql(
+        "SELECT chunk_id FROM onestop.citations WHERE message_id = CAST(:m AS uuid)",
+        m=hit[-1]["message_id"],
+    )
+    assert [r[0] for r in cited] == [world.chunk]
+
+
+async def test_two_negatives_across_messages_clear_the_cached_answer(world: _World) -> None:
+    await world.seed(restricted=False)
+    first = (await world.ask("when does the payroll key rotate"))[-1]["message_id"]
+    second = (await world.ask("when does the payroll key rotate"))[-1]["message_id"]
+
+    await world.rate_down(first)
+    assert await _invalidate_caches(world.conn, [first]) == []
+    await world.rate_down(second)
+    assert len(await _invalidate_caches(world.conn, [second])) == 1
+
+    await world.ask("when does the payroll key rotate")
+    assert _Provider.calls == 2
+
+
+async def test_feedback_adjusts_chunk_score(world: _World) -> None:
+    await world.seed(restricted=False)
+    await _adjust_chunk_scores(world.conn, [{"chunk_ids": [world.chunk]}], [])
+    rows = await world.sql("SELECT feedback_score FROM onestop.chunks WHERE id = :i", i=world.chunk)
+    assert float(rows[0][0]) == pytest.approx(-0.1)
+
+
+async def test_failed_call_is_recorded(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_Provider, "fail", True)
+    await world.seed(restricted=False)
+    events = await world.ask("when does the payroll key rotate")
+
+    assert events[-1]["type"] == "error"
+    rows = await world.sql(
+        "SELECT status, cost_usd, error FROM onestop.llm_calls WHERE conversation_id = :c",
+        c=events[-1]["conversation_id"],
+    )
+    assert [(r[0], float(r[1]), r[2]) for r in rows] == [("error", 0.0, "model went away")]
+
+
+async def test_closing_the_page_keeps_the_estimated_spend(world: _World) -> None:
+    await world.seed(restricted=False)
+    stream = answer.answer_stream(
+        world.conn,
+        "when does the payroll key rotate",
+        None,
+        None,
+        world.user,
+        world.space,
+        settings=world.settings,
+    )
+    async for raw in stream:
+        if '"token"' in raw:
+            break
+    await stream.aclose()
+    rows = await world.sql(
+        "SELECT cost_usd FROM onestop.llm_calls l JOIN onestop.conversations c"
+        " ON c.id = l.conversation_id WHERE c.user_id = :u",
+        u=world.user,
+    )
+    assert [float(r[0]) for r in rows] == [0.02]

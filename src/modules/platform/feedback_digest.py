@@ -40,6 +40,7 @@ _logger = logging.getLogger(__name__)
 
 FEEDBACK_DIGEST_KIND: str = "feedback_digest"
 _WINDOW_KEY: str = "feedback_digest.last_window_to"
+_MIN_NEGATIVES: int = 2
 
 
 # ---------------------------------------------------------------------------
@@ -171,21 +172,30 @@ async def _invalidate_caches(
     conn: AsyncConnection,
     message_ids: list[Any],
 ) -> list[Any]:
-    """Invalidate answer_cache rows whose chunk_ids overlap with neg-feedback citations."""
+    """Invalidate cached answers that collected at least two negative ratings.
+
+    Each message can only be rated once (by the owner of the conversation), so
+    ratings are counted across every message that served the same cached text:
+    the original answer plus all later cache hits.  Ratings from earlier digest
+    windows count too; *message_ids* only selects which answers to look at.
+    """
     if not message_ids:
         return []
     result = await conn.execute(
         sa.text("""
-            SELECT DISTINCT ac.id
+            SELECT ac.id
             FROM onestop.answer_cache ac
+            JOIN onestop.messages m
+              ON m.role = 'assistant'
+             AND m.content = ac.answer
+             AND m.created_at >= ac.created_at
+            JOIN onestop.feedback f ON f.message_id = m.id AND f.rating = -1
             WHERE ac.invalidated_at IS NULL
-              AND ac.chunk_ids && (
-                  SELECT array_agg(DISTINCT ci.chunk_id)
-                  FROM onestop.citations ci
-                  WHERE ci.message_id = ANY(:msg_ids)
-              )
+            GROUP BY ac.id
+            HAVING COUNT(DISTINCT f.id) >= :min_negatives
+               AND BOOL_OR(m.id = ANY(CAST(:msg_ids AS uuid[])))
         """),
-        {"msg_ids": message_ids},
+        {"msg_ids": [str(m) for m in message_ids], "min_negatives": _MIN_NEGATIVES},
     )
     cache_ids = [r[0] for r in result.fetchall()]
     if cache_ids:
@@ -225,7 +235,7 @@ async def _adjust_chunk_scores(
             sa.text(
                 "UPDATE onestop.chunks"
                 " SET feedback_score = GREATEST(-1.0, LEAST(1.0, feedback_score + :delta))"
-                " WHERE id = :chunk_id::uuid"
+                " WHERE id = CAST(:chunk_id AS uuid)"
             ),
             {"delta": delta, "chunk_id": cid},
         )

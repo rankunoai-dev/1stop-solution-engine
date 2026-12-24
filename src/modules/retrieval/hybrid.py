@@ -50,6 +50,9 @@ class RetrievalParams:
     can_see_restricted: bool = False
     """True for admins; False for staff (restricted chunks are excluded)."""
 
+    min_cosine_similarity: float = 0.0
+    """Minimum cosine similarity required for vector hits (default 0.0 preserves eval)."""
+
 
 @dataclass
 class ChunkMatch:
@@ -82,13 +85,15 @@ class ChunkMatch:
 # The access filter (space_id + restricted + tool_id) is repeated in all three
 # CTEs (vec, kw, name) so no single branch can leak out-of-scope chunks.
 # ARCHITECTURE R-03 requires a test that asserts this for each CTE.
+# Use CAST(:x AS t), never ``:x::t``: SQLAlchemy does not bind a parameter that is
+# directly followed by ``::`` and Postgres then sees a literal ":x".
 _HYBRID_SQL = """\
 WITH params AS (
   SELECT
-    :space_id::uuid                        AS space_id,
-    :qvec::vector                          AS qvec,
+    CAST(:space_id AS uuid)                        AS space_id,
+    CAST(:qvec AS vector)                          AS qvec,
     websearch_to_tsquery('english', :q)    AS tsq,
-    :q::text                               AS qtext
+    CAST(:q AS text)                               AS qtext
 ),
 vec AS (
   SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> p.qvec) AS r
@@ -100,7 +105,8 @@ vec AS (
     AND c.is_active
     AND NOT d.is_deleted
     AND (NOT c.restricted OR :can_see_restricted)
-    AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
+    AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid) OR :include_catalog)
+    AND (c.embedding <=> p.qvec) <= (1.0 - :min_cosine_sim)
   ORDER BY c.embedding <=> p.qvec
   LIMIT 40
 ),
@@ -114,7 +120,7 @@ kw AS (
     AND c.is_active
     AND NOT d.is_deleted
     AND (NOT c.restricted OR :can_see_restricted)
-    AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
+    AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid) OR :include_catalog)
     AND c.fts @@ p.tsq
   ORDER BY ts_rank_cd(c.fts, p.tsq) DESC
   LIMIT 40
@@ -130,7 +136,7 @@ name AS (
     AND c.is_active
     AND NOT d.is_deleted
     AND (NOT c.restricted OR :can_see_restricted)
-    AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
+    AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid) OR :include_catalog)
     AND t.name % p.qtext
   LIMIT 20
 ),
@@ -215,6 +221,7 @@ async def hybrid_search(conn: AsyncConnection, params: RetrievalParams) -> list[
         "can_see_restricted": params.can_see_restricted,
         "tool_id": str(params.tool_id) if params.tool_id is not None else None,
         "include_catalog": params.include_catalog,
+        "min_cosine_sim": params.min_cosine_similarity,
     }
     result = await conn.execute(sa.text(_HYBRID_SQL), bind)
     rows = result.mappings().fetchall()

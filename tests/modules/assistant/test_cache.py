@@ -137,7 +137,9 @@ class TestCacheWriteThenLookup:
 
         await cache_write(db_conn, space_id, key, "RankUno is a platform.", chunk_ids)
         result = await cache_lookup(db_conn, key)
-        assert result == "RankUno is a platform."
+        assert result is not None
+        assert result.answer == "RankUno is a platform."
+        assert result.chunk_ids == chunk_ids
 
     async def test_duplicate_write_is_silent(self, db_conn: AsyncConnection) -> None:
         """Second write with the same key must not raise."""
@@ -150,7 +152,8 @@ class TestCacheWriteThenLookup:
         await cache_write(db_conn, space_id, key, "second answer", chunk_ids)
         result = await cache_lookup(db_conn, key)
         # The original answer wins
-        assert result == "first answer"
+        assert result is not None
+        assert result.answer == "first answer"
 
 
 @pytest.mark.integration
@@ -170,6 +173,20 @@ class TestCacheExpiry:
         )
         result = await cache_lookup(db_conn, key)
         assert result is None
+
+    async def test_expired_entry_is_replaced(self, db_conn: AsyncConnection) -> None:
+        space_id = await _create_space(db_conn)
+        key = build_cache_key(space_id, "asked again after a day", None)
+        await cache_write(db_conn, space_id, key, "old", [])
+        await db_conn.execute(
+            sa.update(t_answer_cache)
+            .where(t_answer_cache.c.cache_key == key)
+            .values(expires_at=sa.text("now() - interval '1 second'"))
+        )
+        await cache_write(db_conn, space_id, key, "new", [])
+        result = await cache_lookup(db_conn, key)
+        assert result is not None
+        assert result.answer == "new"
 
 
 @pytest.mark.integration
@@ -220,4 +237,5 @@ class TestInvalidateForChunks:
         count = await invalidate_for_chunks(db_conn, [other_chunk_id])
         assert count == 0
         result = await cache_lookup(db_conn, key)
-        assert result == "answer stays"
+        assert result is not None
+        assert result.answer == "answer stays"

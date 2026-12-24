@@ -102,21 +102,32 @@ class TestInvalidateCaches:
         assert result == []
 
     @pytest.mark.asyncio
+    async def test_requires_two_negatives_per_cached_answer(self) -> None:
+        """The threshold is applied per cached answer in SQL, not per message."""
+        msg_id = uuid.uuid4()
+        conn = _make_conn(_fetchall_result([]))
+        assert await _invalidate_caches(conn, [msg_id]) == []
+        params = conn.execute.call_args.args[1]
+        assert params == {"msg_ids": [str(msg_id)], "min_negatives": 2}
+
+    @pytest.mark.asyncio
     async def test_returns_and_invalidates_matching_caches(self) -> None:
         cache_id = uuid.uuid4()
+        msg_id = uuid.uuid4()
         # First execute: SELECT matching cache rows; second: UPDATE invalidated_at
         conn = _make_conn(
             _fetchall_result([(cache_id,)]),
             MagicMock(),  # UPDATE result (unused)
         )
-        result = await _invalidate_caches(conn, [uuid.uuid4()])
+        result = await _invalidate_caches(conn, [msg_id, msg_id])
         assert result == [cache_id]
         assert conn.execute.await_count == 2
 
     @pytest.mark.asyncio
     async def test_no_matching_caches_skips_update(self) -> None:
+        msg_id = uuid.uuid4()
         conn = _make_conn(_fetchall_result([]))
-        result = await _invalidate_caches(conn, [uuid.uuid4()])
+        result = await _invalidate_caches(conn, [msg_id, msg_id])
         assert result == []
         assert conn.execute.await_count == 1  # SELECT only
 

@@ -142,6 +142,21 @@ class TestChatRequestSchema:
 
 
 @pytest.mark.integration
+class TestChatUnknownTool:
+    async def test_unknown_tool_is_named_in_the_error(
+        self, client: AsyncClient, db_conn: AsyncConnection
+    ) -> None:
+        """A tool id from an old link gives a clear error, not an internal one."""
+        token, csrf = await _login(client, db_conn, "unknown_tool@test.com")
+        resp = await client.post(
+            "/api/v1/chat",
+            json={"message": "hi", "scope_tool_id": str(uuid.uuid4())},
+            headers={"X-Session-Token": token, "X-CSRF-Token": csrf},
+        )
+        assert [e["code"] for e in _parse_sse(resp.text)] == ["unknown_tool"]
+
+
+@pytest.mark.integration
 class TestChatRateLimit:
     async def test_rate_limited_returns_error_event(
         self,

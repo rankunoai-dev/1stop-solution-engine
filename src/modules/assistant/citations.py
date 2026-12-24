@@ -14,7 +14,10 @@ __all__ = [
     "strip_unknown_citations",
 ]
 
-_CITATION_RE = re.compile(r"\[(\d+)\]")
+# Match standalone 1–2 digit citation markers like [1] or [12], ignoring
+# identifier indexing (items[0]) and markdown links ([1](https://...)).
+_CITATION_RE = re.compile(r"(?<!\w)\[(\d{1,2})\](?!\()")
+_CODE_SPAN_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 
 _CANNOT_ANSWER_PATTERNS = [
     "i couldn't find",
@@ -23,14 +26,30 @@ _CANNOT_ANSWER_PATTERNS = [
     "not found in the documentation",
     "no information in",
     "i don't have information",
+    "do not mention",
+    "does not mention",
+    "not mentioned in the",
+    "not covered in",
+    "cannot answer this from",
+    "cannot determine from",
+    "no relevant documentation",
 ]
+
+# Phrases that look like abstention substrings but appear in normal cited answers.
+_NON_ABSTAIN_FALSE_POSITIVES = (
+    "couldn't find a typo",
+    "could not find a typo",
+    "couldn't find any typo",
+    "couldn't find any error",
+    "couldn't find any bug",
+)
 
 
 def parse_citation_labels(text: str) -> list[int]:
     """Return sorted list of unique citation label ints found in *text*.
 
-    Scans for ``[n]`` patterns where ``n`` is a decimal integer and returns
-    the unique values in ascending order.
+    Ignores fenced/inline code spans, identifier subscripts (``items[0]``),
+    years (``[2026]``), and markdown links (``[1](https://...)``).
 
     Args:
         text: The text to scan for citation markers.
@@ -43,15 +62,16 @@ def parse_citation_labels(text: str) -> list[int]:
         >>> parse_citation_labels("See [1] and [3]. Also [1].")
         [1, 3]
     """
-    found = {int(m.group(1)) for m in _CITATION_RE.finditer(text)}
+    scrubbed = _CODE_SPAN_RE.sub("", text)
+    found = {int(m.group(1)) for m in _CITATION_RE.finditer(scrubbed)}
     return sorted(found)
 
 
 def strip_unknown_citations(text: str, valid_labels: set[int]) -> str:
     """Remove ``[n]`` markers where *n* is not in *valid_labels*.
 
-    Leaves all other text unchanged.  Consecutive markers are each checked
-    independently.
+    Code spans and fenced code blocks are left untouched so examples like
+    ``arr[1]`` or ``[99]`` inside code are never altered.
 
     Args:
         text: Text that may contain ``[n]`` citation markers.
@@ -70,19 +90,27 @@ def strip_unknown_citations(text: str, valid_labels: set[int]) -> str:
         label = int(match.group(1))
         return match.group(0) if label in valid_labels else ""
 
-    return _CITATION_RE.sub(_keep, text)
+    parts: list[str] = []
+    pos = 0
+    for code_match in _CODE_SPAN_RE.finditer(text):
+        parts.append(_CITATION_RE.sub(_keep, text[pos : code_match.start()]))
+        parts.append(code_match.group(0))
+        pos = code_match.end()
+    parts.append(_CITATION_RE.sub(_keep, text[pos:]))
+    return "".join(parts)
 
 
 def detect_abstain(text: str) -> bool:
     """Return ``True`` if *text* contains a standard 'cannot answer' phrase.
 
-    The check is case-insensitive so it catches variations in capitalisation.
+    Case-insensitive and filters known false positives (e.g. "couldn't find a
+    typo" in a cited answer).
 
     Args:
         text: The assistant's response text to inspect.
 
     Returns:
-        ``True`` when any ``_CANNOT_ANSWER_PATTERNS`` phrase is found.
+        ``True`` when an abstention phrase is detected.
 
     Example::
 
@@ -92,4 +120,6 @@ def detect_abstain(text: str) -> bool:
         False
     """
     lower = text.lower()
+    for phrase in _NON_ABSTAIN_FALSE_POSITIVES:
+        lower = lower.replace(phrase, "")
     return any(pattern in lower for pattern in _CANNOT_ANSWER_PATTERNS)

@@ -22,24 +22,31 @@ POST /api/v1/chat is limited to 20 requests per 60 seconds per user.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import AsyncGenerator
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.modules.api.deps import current_user, get_db_conn, verify_csrf
+from src.modules.api.deps import current_user, get_db_conn, streaming_user, verify_csrf
 from src.modules.assistant.answer import answer_stream
 from src.modules.platform.auth import UserRow
+from src.modules.platform.db import get_engine
 from src.modules.platform.rate_limit import check_and_increment
 from src.modules.platform.tables import (
+    t_chunks,
     t_citations,
     t_conversations,
+    t_document_versions,
+    t_documents,
     t_feedback,
     t_messages,
+    t_sessions,
+    t_tools,
 )
 
 __all__ = ["router_chat", "router_conversations"]
@@ -70,6 +77,9 @@ class FeedbackRequest(BaseModel):
 
     rating: int = Field(..., description="Must be -1 or 1")
     reason: str | None = Field(default=None, max_length=2000)
+    message_id: uuid.UUID | None = Field(
+        default=None, description="Answer being rated; defaults to the latest one"
+    )
 
     @property
     def validated_rating(self) -> int:
@@ -88,46 +98,75 @@ class FeedbackRequest(BaseModel):
 @router_chat.post("/chat")
 async def chat(
     request: ChatRequest,
-    user: UserRow = Depends(current_user),
-    _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn),
+    http_request: Request,
+    user: UserRow = Depends(streaming_user),
 ) -> StreamingResponse:
     """Stream an LLM answer for *message* as Server-Sent Events.
 
-    The client should consume the raw ``text/event-stream`` body.  Each
-    event is a JSON object on a ``data:`` line.  The stream ends after a
-    ``done`` or ``error`` event.
-
-    Args:
-        request: Chat input including the user message and optional IDs.
-        user: Authenticated user; injected via ``current_user``.
-        conn: Database connection; shared with the SSE generator.
-
-    Returns:
-        A ``StreamingResponse`` of ``text/event-stream`` events.
+    Uses its own connections in short steps: one until the question is ready for
+    the model and one to save the answer.  None is held while the model writes,
+    so slow answers do not use up the connection pool.
     """
     from src.modules.assistant.events import ErrorEvent, encode_sse  # noqa: PLC0415
 
-    async def event_generator() -> AsyncGenerator[str, None]:
-        # -- Rate limit --------------------------------------------------------
-        allowed = await check_and_increment(conn, f"chat:{user.id}", 20, 60)
-        if not allowed:
-            yield encode_sse(
-                ErrorEvent(
-                    code="rate_limited",
-                    detail="Too many requests. Please wait.",
-                )
-            )
-            return
+    raw_token = http_request.cookies.get("session") or http_request.headers.get(
+        "X-Session-Token", ""
+    )
 
-        async for event in answer_stream(
-            conn,
-            request.message,
-            request.conversation_id,
-            request.scope_tool_id,
-            user.id,
-        ):
-            yield event
+    async def event_generator() -> AsyncGenerator[str, None]:
+        async with get_engine().connect() as conn:
+            # -- Rate limits (20/min and 200/day per user) ---------------------
+            allowed_min = await check_and_increment(conn, f"chat:{user.id}", 20, 60)
+            allowed_day = (
+                await check_and_increment(conn, f"chat_day:{user.id}", 200, 86_400)
+                if allowed_min
+                else False
+            )
+            await conn.commit()
+            if not allowed_min or not allowed_day:
+                yield encode_sse(
+                    ErrorEvent(
+                        code="rate_limited",
+                        detail="Too many requests. Please wait.",
+                    )
+                )
+                return
+
+            if request.scope_tool_id is not None:
+                # An old link or bookmark can name a tool that is gone.
+                tool = await conn.execute(
+                    sa.select(t_tools.c.id).where(t_tools.c.id == request.scope_tool_id)
+                )
+                if tool.scalar_one_or_none() is None:
+                    yield encode_sse(
+                        ErrorEvent(
+                            code="unknown_tool",
+                            detail="This tool no longer exists. Please pick another one.",
+                        )
+                    )
+                    return
+
+            session_id: uuid.UUID | None = None
+            if raw_token:
+                token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+                sess_res = await conn.execute(
+                    sa.select(t_sessions.c.id).where(t_sessions.c.token_hash == token_hash).limit(1)
+                )
+                sess_row = sess_res.scalar_one_or_none()
+                if sess_row is not None:
+                    session_id = uuid.UUID(str(sess_row))  # type: ignore[unreachable]
+
+            async for event in answer_stream(
+                conn,
+                request.message,
+                request.conversation_id,
+                request.scope_tool_id,
+                user.id,
+                session_id=session_id,
+                is_admin=user.role == "admin",
+                reopen=get_engine().connect,
+            ):
+                yield event
 
     return StreamingResponse(
         event_generator(),
@@ -253,7 +292,19 @@ async def get_conversation(
                 t_citations.c.message_id,
                 t_citations.c.chunk_id,
                 t_citations.c.citation_index,
+                t_tools.c.name.label("tool"),
+                t_documents.c.title,
+                t_documents.c.path,
+                t_chunks.c.heading_path,
+                t_chunks.c.doc_date,
             )
+            .join(t_chunks, t_chunks.c.id == t_citations.c.chunk_id)
+            .join(
+                t_document_versions,
+                t_document_versions.c.id == t_chunks.c.document_version_id,
+            )
+            .join(t_documents, t_documents.c.id == t_document_versions.c.document_id)
+            .join(t_tools, t_tools.c.id == t_chunks.c.tool_id)
             .where(t_citations.c.message_id.in_(msg_ids))
             .order_by(t_citations.c.citation_index.asc())
         )
@@ -263,6 +314,11 @@ async def get_conversation(
                 {
                     "label": cit_row["citation_index"],
                     "chunk_id": str(cit_row["chunk_id"]),
+                    "tool": cit_row["tool"],
+                    "title": cit_row["title"] or "",
+                    "path": cit_row["path"],
+                    "heading_path": list(cit_row["heading_path"] or []),
+                    "doc_date": str(cit_row["doc_date"]) if cit_row["doc_date"] else None,
                 }
             )
 
@@ -301,7 +357,8 @@ async def submit_feedback(
 ) -> dict[str, object]:
     """Submit thumbs-up / thumbs-down feedback for a conversation.
 
-    Feedback is stored against the last assistant message in the conversation.
+    Feedback is stored against ``message_id`` when given, otherwise against the
+    last assistant message in the conversation.
     Returns 404 if the conversation is not owned by the user; 409 if feedback
     was already submitted.
 
@@ -333,16 +390,14 @@ async def submit_feedback(
     if conv_result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    # Find the last assistant message
-    msg_result = await conn.execute(
-        sa.select(t_messages.c.id)
-        .where(
-            t_messages.c.conversation_id == conversation_id,
-            t_messages.c.role == "assistant",
-        )
-        .order_by(t_messages.c.created_at.desc())
-        .limit(1)
+    # Find the rated message: the one named in the body, else the latest answer.
+    msg_query = sa.select(t_messages.c.id).where(
+        t_messages.c.conversation_id == conversation_id,
+        t_messages.c.role == "assistant",
     )
+    if request.message_id is not None:
+        msg_query = msg_query.where(t_messages.c.id == request.message_id)
+    msg_result = await conn.execute(msg_query.order_by(t_messages.c.created_at.desc()).limit(1))
     msg_id = msg_result.scalar_one_or_none()
     if msg_id is None:
         raise HTTPException(status_code=404, detail="No assistant message in this conversation")
@@ -368,7 +423,7 @@ async def submit_feedback(
                     FROM onestop.messages m_user
                     WHERE m_user.conversation_id = :conv_id
                       AND m_user.role = 'user'
-                      AND m_user.created_at < m_asst.created_at
+                      AND m_user.created_at <= m_asst.created_at
                     ORDER BY m_user.created_at DESC
                     LIMIT 1
                 ) AS question_text
