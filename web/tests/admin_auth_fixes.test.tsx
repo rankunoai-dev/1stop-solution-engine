@@ -198,7 +198,7 @@ describe('AdminCardReviewPage not-found handling', () => {
 
   it('opens a blank draft form when backend returns "Card not found"', async () => {
     vi.spyOn(client.api, 'me').mockResolvedValue(ADMIN_USER)
-    vi.spyOn(client.api, 'getCard').mockRejectedValueOnce(new Error('Card not found'))
+    vi.spyOn(client.api, 'getCard').mockRejectedValueOnce(new client.ApiError(404, 'Card not found'))
 
     render(
       <MemoryRouter initialEntries={['/admin/cards/tool-1']}>
@@ -219,7 +219,7 @@ describe('AdminCardReviewPage not-found handling', () => {
 
   it('shows error for unrelated 404 like "Tool not found"', async () => {
     vi.spyOn(client.api, 'me').mockResolvedValue(ADMIN_USER)
-    vi.spyOn(client.api, 'getCard').mockRejectedValueOnce(new Error('Tool not found'))
+    vi.spyOn(client.api, 'getCard').mockRejectedValueOnce(new client.ApiError(404, 'Tool not found'))
 
     render(
       <MemoryRouter initialEntries={['/admin/cards/missing']}>
@@ -285,5 +285,53 @@ describe('AdminJobsPage status filter contract', () => {
       expect(jobsSpy).toHaveBeenLastCalledWith('succeeded')
     })
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('AdminCardReviewPage submit and revise', () => {
+  function renderCard(state: 'draft' | 'published') {
+    vi.spyOn(client.api, 'me').mockResolvedValue(ADMIN_USER)
+    vi.spyOn(client.api, 'getCard').mockResolvedValue({
+      tool_id: 'tool-1', state, card: { problem: 'old' }, evidence: {}, drafted_model: null, version: 1,
+    })
+    render(
+      <MemoryRouter initialEntries={['/admin/cards/tool-1']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/cards/:toolId" element={<AdminCardReviewPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    client.clearCsrfToken()
+  })
+
+  it('saves unsaved edits before submitting', async () => {
+    renderCard('draft')
+    const order: string[] = []
+    const update = vi.spyOn(client.api, 'updateCard').mockImplementation(async () => {
+      order.push('save')
+      return { ok: 'updated' }
+    })
+    vi.spyOn(client.api, 'submitCard').mockImplementation(async () => {
+      order.push('submit')
+      return { ok: 'submitted' }
+    })
+    fireEvent.change(await screen.findByLabelText('Problem'), { target: { value: 'new' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByText('State: in_review')).toBeInTheDocument()
+    expect(order).toEqual(['save', 'submit'])
+    expect(update.mock.calls[0]?.[1]).toMatchObject({ problem: 'new' })
+  })
+
+  it('reopens a published card', async () => {
+    renderCard('published')
+    vi.spyOn(client.api, 'reviseCard').mockResolvedValue({ ok: 'draft' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit again' }))
+    expect(await screen.findByText('State: draft')).toBeInTheDocument()
   })
 })

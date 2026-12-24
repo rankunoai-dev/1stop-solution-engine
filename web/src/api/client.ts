@@ -13,6 +13,16 @@ export function getCsrfToken(): string | null {
   return csrfToken
 }
 
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -28,7 +38,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error((body as { detail?: string }).detail ?? res.statusText)
+    throw new ApiError(res.status, (body as { detail?: string }).detail ?? res.statusText)
   }
   return res.json() as Promise<T>
 }
@@ -93,6 +103,8 @@ export const api = {
     apiFetch<{ ok: string }>(`/admin/cards/${toolId}/submit`, { method: 'POST', body: '{}' }),
   approveCard: (toolId: string) =>
     apiFetch<{ ok: string }>(`/admin/cards/${toolId}/approve`, { method: 'POST', body: '{}' }),
+  reviseCard: (toolId: string) =>
+    apiFetch<{ ok: string }>(`/admin/cards/${toolId}/revise`, { method: 'POST', body: '{}' }),
   getHandover: (toolId: string) => apiFetch<HandoverState>(`/admin/cards/${toolId}/handover`),
   saveHandoverAnswer: (toolId: string, questionKey: string, answer: string) =>
     apiFetch<{ ok: string; complete: boolean }>(`/admin/cards/${toolId}/handover`, {
