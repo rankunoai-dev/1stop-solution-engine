@@ -21,6 +21,12 @@ from src.modules.ingestion.sync import (
 from src.modules.platform import jobs
 
 
+def _conn_without_pending_job() -> AsyncMock:
+    conn = AsyncMock()
+    conn.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+    return conn
+
+
 class TestSyncConstants:
     def test_kind_is_string(self):
         assert isinstance(SYNC_SOURCE_KIND, str)
@@ -59,7 +65,7 @@ class TestEnqueueSyncSource:
         """enqueue_sync_source delegates to jobs.enqueue with the right payload."""
         source_id = uuid.uuid4()
         expected_job_id = uuid.uuid4()
-        conn = AsyncMock()
+        conn = _conn_without_pending_job()
 
         with patch(
             "src.modules.ingestion.sync.jobs.enqueue", return_value=expected_job_id
@@ -74,7 +80,7 @@ class TestEnqueueSyncSource:
 
     async def test_idempotency_key_contains_source_id(self):
         source_id = uuid.uuid4()
-        conn = AsyncMock()
+        conn = _conn_without_pending_job()
 
         with patch(
             "src.modules.ingestion.sync.jobs.enqueue", return_value=uuid.uuid4()
@@ -86,7 +92,7 @@ class TestEnqueueSyncSource:
 
     async def test_repeated_enqueue_without_revision_uses_distinct_keys(self):
         source_id = uuid.uuid4()
-        conn = AsyncMock()
+        conn = _conn_without_pending_job()
 
         with patch(
             "src.modules.ingestion.sync.jobs.enqueue", return_value=uuid.uuid4()
@@ -102,7 +108,7 @@ class TestEnqueueSyncSource:
 
     async def test_enqueue_with_revision_uses_deterministic_key(self):
         source_id = uuid.uuid4()
-        conn = AsyncMock()
+        conn = _conn_without_pending_job()
 
         with patch(
             "src.modules.ingestion.sync.jobs.enqueue", return_value=uuid.uuid4()

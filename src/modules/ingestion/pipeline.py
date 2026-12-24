@@ -59,6 +59,7 @@ __all__ = [
     "SourceFile",
     "SyncResult",
     "classify_file_meta",
+    "index_document",
     "sync_source",
 ]
 
@@ -222,12 +223,14 @@ async def _load_source(conn: AsyncConnection, source_id: uuid.UUID) -> dict[str,
 
 
 async def _load_existing_docs(conn: AsyncConnection, source_id: uuid.UUID) -> dict[str, Any]:
-    """Return {path: {document_id, version_id, content_hash}} for the source."""
+    """Return {path: {document_id, version_id, flags, content_hash}} for the source."""
     stmt = (
         sa.select(
             t_documents.c.path,
             t_documents.c.id.label("document_id"),
             t_documents.c.current_version_id.label("version_id"),
+            t_documents.c.restricted,
+            t_documents.c.authoritative,
             t_document_versions.c.content_hash,
         )
         .join(
@@ -339,6 +342,91 @@ async def _insert_chunks(
     ]
     await conn.execute(sa.insert(t_chunks), rows)
     return len(rows)
+
+
+async def _apply_flags(
+    conn: AsyncConnection, document_id: uuid.UUID, meta: FileClassification
+) -> list[uuid.UUID]:
+    """Copy the access flags onto an unchanged document; return its chunk ids."""
+    flags = {"restricted": meta.restricted, "authoritative": meta.authoritative}
+    await conn.execute(
+        sa.update(t_documents)
+        .where(t_documents.c.id == document_id)
+        .values(**flags, updated_at=sa.text("now()"))
+    )
+    result = await conn.execute(
+        sa.update(t_chunks)
+        .where(
+            t_chunks.c.document_version_id.in_(
+                sa.select(t_document_versions.c.id).where(
+                    t_document_versions.c.document_id == document_id
+                )
+            )
+        )
+        .values(**flags)
+        .returning(t_chunks.c.id)
+    )
+    return [cast(uuid.UUID, row[0]) for row in result.fetchall()]
+
+
+async def index_document(conn: AsyncConnection, document_id: uuid.UUID, embedder: Embedder) -> int:
+    """Chunk and embed the current version of a stored document.
+
+    For documents written by the app itself (tool cards, handover FAQs), which
+    have no repository to sync from.  Safe to run again: chunks of older
+    versions are retired and an already indexed version is left alone.
+
+    Returns:
+        Number of chunks inserted.
+    """
+    result = await conn.execute(
+        sa.select(t_documents, t_document_versions.c.raw_content)
+        .join(t_document_versions, t_document_versions.c.id == t_documents.c.current_version_id)
+        .where(t_documents.c.id == document_id, t_documents.c.is_deleted.is_(False))
+        .with_for_update(of=t_documents)
+    )
+    doc = result.mappings().fetchone()
+    if doc is None:
+        return 0
+    version_id: uuid.UUID = doc["current_version_id"]
+
+    active = await conn.execute(
+        sa.select(t_chunks.c.document_version_id)
+        .join(t_document_versions, t_document_versions.c.id == t_chunks.c.document_version_id)
+        .where(t_document_versions.c.document_id == document_id, t_chunks.c.is_active.is_(True))
+        .distinct()
+    )
+    active_versions = {cast(uuid.UUID, row[0]) for row in active.fetchall()}
+
+    inserted = 0
+    if version_id not in active_versions:
+        meta = FileClassification(
+            doc_type=DocType(doc["doc_type"]),
+            adr_status=None,
+            title=doc["title"],
+            doc_date=doc["doc_date"],
+            authoritative=doc["authoritative"],
+            restricted=doc["restricted"],
+        )
+        chunks = chunk_document(doc["raw_content"], meta.doc_type)
+        vectors = await asyncio.to_thread(embedder.embed, [c.text for c in chunks])
+        inserted = await _insert_chunks(
+            conn,
+            doc["space_id"],
+            doc["tool_id"],
+            version_id,
+            chunks,
+            vectors,
+            embedder.model_name,
+            meta,
+        )
+
+    retired: list[uuid.UUID] = []
+    for old_version_id in active_versions - {version_id}:
+        retired.extend(await _retire_chunks(conn, old_version_id))
+    if retired:
+        await invalidate_for_chunks(conn, retired)
+    return inserted
 
 
 async def _retire_chunks(conn: AsyncConnection, version_id: uuid.UUID) -> list[uuid.UUID]:
@@ -503,8 +591,10 @@ async def sync_source(
         try:
             cfg = OneStopYaml.from_text(yaml_text)
         except ParseError:
-            _logger.warning("source %s: invalid 1stop.yaml; using defaults", source_id)
-            cfg = OneStopYaml()
+            # Falling back to defaults would drop every "restricted" rule and show
+            # private documents to staff, so keep the previous sync instead.
+            _logger.error("source %s: invalid 1stop.yaml; sync stopped", source_id)
+            raise
     else:
         cfg = OneStopYaml()
 
@@ -529,6 +619,7 @@ async def sync_source(
 
     result = SyncResult(files_quarantined=len(scan_hits))
     retired_chunk_ids: list[uuid.UUID] = []
+    reflagged_chunk_ids: list[uuid.UUID] = []
 
     for path in clean_paths:
         content = content_map[path]
@@ -537,6 +628,15 @@ async def sync_source(
         existing_entry = existing.get(path)
         if existing_entry and existing_entry.get("content_hash") == h:
             result.files_unchanged += 1
+            # 1stop.yaml can change a file's flags without touching the file.
+            meta = classify_file_meta(path, content, cfg)
+            if (existing_entry["restricted"], existing_entry["authoritative"]) != (
+                meta.restricted,
+                meta.authoritative,
+            ):
+                reflagged_chunk_ids.extend(
+                    await _apply_flags(conn, existing_entry["document_id"], meta)
+                )
             continue
 
         meta = classify_file_meta(path, content, cfg)
@@ -575,9 +675,10 @@ async def sync_source(
     retired_chunk_ids.extend(deleted_chunk_ids)
     result.chunks_retired += len(deleted_chunk_ids)
 
-    # Step 6b — invalidate cached answers citing any retired chunks
-    if retired_chunk_ids:
-        await invalidate_for_chunks(conn, retired_chunk_ids)
+    # Step 6b — invalidate cached answers built from retired or re-flagged chunks
+    stale_chunk_ids = retired_chunk_ids + reflagged_chunk_ids
+    if stale_chunk_ids:
+        await invalidate_for_chunks(conn, stale_chunk_ids)
 
     # Step 7 — stamp source
     await _update_source_revision(conn, source_id, current_rev)

@@ -22,10 +22,15 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from src.modules.catalog.review import _upsert_card_document
+from src.modules.catalog.schemas import ToolCard
 from src.modules.ingestion.pipeline import (
     ScanHit,
+    index_document,
     sync_source,
 )
+from src.modules.ingestion.sync import enqueue_sync_source
+from src.modules.platform import jobs
 from src.modules.platform.tables import (
     t_chunks,
     t_document_versions,
@@ -104,7 +109,7 @@ async def _create_source(
     space_id: uuid.UUID,
     tool_id: uuid.UUID,
     *,
-    kind: str = "test",
+    kind: str = "github_repo",
     last_revision: str | None = None,
 ) -> uuid.UUID:
     """Insert a source row and return its id."""
@@ -289,3 +294,93 @@ class TestSyncSourceIntegration:
         # Same revision again → skipped
         result = await sync_source(db_conn, source_id, provider, _FakeEmbedder())
         assert result.source_skipped is True
+
+    async def test_flag_change_alone_restricts_existing_chunks(
+        self, db_conn: AsyncConnection
+    ) -> None:
+        """Editing only 1stop.yaml must reach documents that did not change."""
+        space_id, tool_id = await _create_space_and_tool(db_conn)
+        source_id = await _create_source(db_conn, space_id, tool_id)
+        files = {"docs/pay.md": "# Pay\n\nSalary bands.\n"}
+        await sync_source(db_conn, source_id, _FakeProvider("rev1", files), _FakeEmbedder())
+
+        files = {**files, "1stop.yaml": "restricted: ['docs/**']\n"}
+        result = await sync_source(
+            db_conn, source_id, _FakeProvider("rev2", files), _FakeEmbedder()
+        )
+        assert result.files_unchanged >= 1
+
+        rows = await db_conn.execute(
+            sa.text(
+                "SELECT d.restricted, c.restricted FROM onestop.documents d"
+                " JOIN onestop.document_versions v ON v.document_id = d.id"
+                " JOIN onestop.chunks c ON c.document_version_id = v.id"
+                " WHERE d.source_id = :s AND d.path = 'docs/pay.md'"
+            ),
+            {"s": source_id},
+        )
+        flags = [tuple(r) for r in rows.fetchall()]
+        assert flags
+        assert set(flags) == {(True, True)}
+
+
+@pytest.mark.integration
+class TestSyncJobs:
+    async def test_second_request_reuses_unfinished_job(self, db_conn: AsyncConnection) -> None:
+        source_id = uuid.uuid4()
+        first = await enqueue_sync_source(db_conn, source_id)
+        assert await enqueue_sync_source(db_conn, source_id) == first
+        await jobs.complete(db_conn, first)
+        assert await enqueue_sync_source(db_conn, source_id) != first
+
+    async def test_job_stuck_on_its_last_attempt_is_closed(self, db_conn: AsyncConnection) -> None:
+        job_id = await jobs.enqueue(db_conn, "test.stuck")
+        await db_conn.execute(
+            sa.text(
+                "UPDATE onestop.jobs SET status = 'running', attempts = max_attempts,"
+                " locked_at = now() - interval '1 hour' WHERE id = :i"
+            ),
+            {"i": job_id},
+        )
+        assert await jobs.claim(db_conn, "w", ["test.stuck"]) is None
+        status = await db_conn.execute(
+            sa.text("SELECT status FROM onestop.jobs WHERE id = :i"), {"i": job_id}
+        )
+        assert status.scalar_one() == "dead"
+
+
+@pytest.mark.integration
+class TestPublishedDocuments:
+    async def test_card_is_searchable_and_survives_a_repo_sync(
+        self, db_conn: AsyncConnection
+    ) -> None:
+        space_id, tool_id = await _create_space_and_tool(db_conn)
+        repo_source = await _create_source(db_conn, space_id, tool_id)
+        manual_source = await _create_source(db_conn, space_id, tool_id, kind="manual")
+        for problem in ("Runs payroll every month.", "Runs payroll every week."):
+            await _upsert_card_document(
+                db_conn, manual_source, space_id, tool_id, "test-tool", ToolCard(problem=problem)
+            )
+            doc_id = (
+                await db_conn.execute(
+                    sa.select(t_documents.c.id).where(t_documents.c.source_id == manual_source)
+                )
+            ).scalar_one()
+            assert await index_document(db_conn, doc_id, _FakeEmbedder()) == 1
+            assert await index_document(db_conn, doc_id, _FakeEmbedder()) == 0
+
+        await sync_source(
+            db_conn, repo_source, _FakeProvider("rev1", {"README.md": "# Hi"}), _FakeEmbedder()
+        )
+        texts = await db_conn.execute(
+            sa.text(
+                "SELECT c.text FROM onestop.chunks c"
+                " JOIN onestop.document_versions v ON v.id = c.document_version_id"
+                " JOIN onestop.documents d ON d.id = v.document_id"
+                " WHERE d.id = :d AND c.is_active AND NOT d.is_deleted"
+            ),
+            {"d": doc_id},
+        )
+        active = [r[0] for r in texts.fetchall()]
+        assert len(active) == 1
+        assert "every week" in active[0]

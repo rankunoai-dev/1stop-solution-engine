@@ -258,8 +258,12 @@ class TestJobsIntegration:
         # Claim 3 times (max_attempts=3, each claim increments attempts).
         for _ in range(3):
             job = await claim(db_conn, "test-worker", ["test.dead"])
-            if job is not None:
-                await fail(db_conn, job.id, "boom")
+            assert job is not None
+            await fail(db_conn, job.id, "boom")
+            # Skip the retry backoff so the next claim can happen now.
+            await db_conn.execute(
+                sa.update(t_jobs).where(t_jobs.c.id == job_id).values(run_after=sa.text("now()"))
+            )
         result = await db_conn.execute(sa.select(t_jobs.c.status).where(t_jobs.c.id == job_id))
         assert result.scalar_one() == "dead"
 

@@ -166,8 +166,8 @@ class GitHubContentProvider:
         if r.status_code == 404:
             return None
         if r.status_code == 403:
-            _logger.warning("github: 403 reading %s; skipping", path)
-            return None
+            # Not "missing": treating it as absent would delete the document.
+            raise IntegrationError("github", f"forbidden reading {path}")
 
         data = r.json()
         if isinstance(data, list):
@@ -243,10 +243,8 @@ class GitHubContentProvider:
 
         data = r.json()
         if data.get("truncated"):
-            _logger.warning(
-                "github: tree truncated for %s; very large repos may have missing paths",
-                self._repo,
-            )
+            # Files missing from a partial list would look deleted.
+            raise IntegrationError("github", f"file list for {self._repo} was cut off")
 
         items: list[tuple[str, int]] = []
         index: dict[str, int] = {}

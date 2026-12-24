@@ -12,6 +12,7 @@ add no Python-side behaviour:
 - ``interval``                           -> ``sa.Interval()``
 - ``bigint GENERATED ALWAYS AS IDENTITY``-> ``sa.BigInteger()`` + ``autoincrement``
 - ``jsonb``                              -> ``postgresql.JSONB()``
+- ``vector(n)``                          -> ``Vector(n)`` (defined below)
 
 Migration history:
 - 0001: all platform tables (R0.1 – R0.8)
@@ -21,10 +22,16 @@ Migration history:
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+from typing import Any
+
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.engine import Dialect
 
 __all__ = [
+    "Vector",
     "metadata",
     # R0 platform tables
     "t_spaces",
@@ -55,6 +62,40 @@ __all__ = [
     "t_feedback_digests",
     "t_answer_cache",
 ]
+
+
+class Vector(sa.types.UserDefinedType[Any]):
+    """pgvector column type; accepts a list of floats or its JSON text form.
+
+    Values are sent as text and cast in SQL.  Without the cast Postgres rejects
+    the insert: "column is of type vector but expression is of type varchar".
+    """
+
+    cache_ok = True
+
+    def __init__(self, dim: int) -> None:
+        """Store the number of dimensions."""
+        self.dim = dim
+
+    def get_col_spec(self, **_: Any) -> str:
+        """Return the DDL type name."""
+        return f"vector({self.dim})"
+
+    def bind_processor(self, dialect: Dialect) -> Callable[[Any], str | None]:
+        """Convert a list of floats to pgvector's text form."""
+        _ = dialect
+
+        def process(value: Any) -> str | None:
+            if value is None or isinstance(value, str):
+                return value
+            return json.dumps([float(x) for x in value])
+
+        return process
+
+    def bind_expression(self, bindvalue: sa.BindParameter[Any]) -> sa.ColumnElement[Any]:
+        """Cast the bound text to ``vector``."""
+        return sa.cast(bindvalue, self)
+
 
 # All platform tables live in the ``onestop`` schema.
 metadata = sa.MetaData(schema="onestop")
@@ -575,9 +616,7 @@ t_chunks = sa.Table(
     # fts is GENERATED ALWAYS AS (to_tsvector('english', text)) STORED in Postgres;
     # declared as a plain column here so Python can read it.
     sa.Column("fts", sa.Text()),
-    # embedding is vector(384) in Postgres; Text placeholder here.
-    # Use raw SQL for vector operations; pgvector has no SQLAlchemy type in base.
-    sa.Column("embedding", sa.Text()),
+    sa.Column("embedding", Vector(384)),
     sa.Column("embedding_model", sa.Text()),
     sa.Column(
         "feedback_score",

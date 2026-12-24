@@ -8,7 +8,7 @@ running Postgres is required.  Integration tests are marked
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -177,47 +177,62 @@ class TestGetHandover:
 
 @pytest.mark.asyncio
 class TestSaveHandoverAnswer:
-    async def test_saves_answer_and_returns_completion_state(self) -> None:
-        from src.modules.api.routes_catalog import HandoverAnswerBody, save_handover_answer
+    @staticmethod
+    async def _save(
+        before: dict[str, str], after: dict[str, str], key: str
+    ) -> tuple[dict[str, object], AsyncMock]:
+        from src.modules.api import routes_catalog as routes
+
+        publish = AsyncMock()
+        with (
+            patch.object(routes, "_require_tool", AsyncMock(return_value={"slug": "seo"})),
+            patch.object(
+                routes,
+                "_get_space_and_source",
+                AsyncMock(return_value=(uuid.uuid4(), uuid.uuid4())),
+            ),
+            patch.object(
+                routes.handover_ops, "get_handover_state", AsyncMock(side_effect=[before, after])
+            ),
+            patch.object(routes.handover_ops, "create_faq_documents", publish),
+        ):
+            result = await routes.save_handover_answer(
+                tool_id=uuid.uuid4(),
+                body=routes.HandoverAnswerBody(question_key=key, answer="new"),
+                admin=_make_admin(),
+                conn=_make_conn(),
+            )
+        return result, publish
+
+    async def test_last_answer_publishes_all_faqs(self) -> None:
         from src.modules.catalog.schemas import HANDOVER_QUESTIONS
 
-        conn = _make_conn()
-        # save_answer calls execute twice (delete + insert); get_handover_state once
-        conn.execute.return_value = MagicMock()
+        after = dict.fromkeys(HANDOVER_QUESTIONS, "answer")
+        before = {k: v for k, v in after.items() if k != "common_questions"}
+        result, publish = await self._save(before, after, "common_questions")
 
-        # Mock get_handover_state to return all answers (complete)
-        all_answers = dict.fromkeys(HANDOVER_QUESTIONS, "answer")
-        mock_state_result = MagicMock()
-        mock_state_result.mappings.return_value = iter(
-            [{"question_key": k, "answer": v} for k, v in all_answers.items()]
-        )
+        assert result == {"ok": "saved", "complete": True}
+        assert publish.await_args is not None
+        assert publish.await_args.args[-1] == after
 
-        # execute is called 3 times: delete, insert, get_handover_state
-        conn.execute.side_effect = [
-            MagicMock(),
-            MagicMock(),
-            mock_state_result,
-        ]
+    async def test_later_edit_publishes_only_that_faq(self) -> None:
+        from src.modules.catalog.schemas import HANDOVER_QUESTIONS
 
-        body = HandoverAnswerBody(question_key="common_questions", answer="Use python run.py")
-        result = await save_handover_answer(
-            tool_id=uuid.uuid4(), body=body, admin=_make_admin(), conn=conn
-        )
+        before = dict.fromkeys(HANDOVER_QUESTIONS, "answer")
+        after = {**before, "limitations": "new"}
+        _, publish = await self._save(before, after, "limitations")
 
-        assert result["ok"] == "saved"
-        assert result["complete"] is True
+        assert publish.await_args is not None
+        assert publish.await_args.args[-1] == {"limitations": "new"}
+
+    async def test_incomplete_form_publishes_nothing(self) -> None:
+        result, publish = await self._save({}, {"limitations": "new"}, "limitations")
+        assert result["complete"] is False
+        publish.assert_not_awaited()
 
     async def test_unknown_key_returns_422(self) -> None:
         from fastapi import HTTPException
 
-        from src.modules.api.routes_catalog import HandoverAnswerBody, save_handover_answer
-
-        conn = _make_conn()
-        body = HandoverAnswerBody(question_key="bad_key", answer="answer")
-
         with pytest.raises(HTTPException) as exc_info:
-            await save_handover_answer(
-                tool_id=uuid.uuid4(), body=body, admin=_make_admin(), conn=conn
-            )
-
+            await self._save({}, {}, "bad_key")
         assert exc_info.value.status_code == 422

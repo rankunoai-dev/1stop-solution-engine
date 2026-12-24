@@ -156,6 +156,7 @@ class TestApproveCard:
             MagicMock(scalar_one=MagicMock(return_value=doc_id)),  # upsert doc
             MagicMock(scalar_one=MagicMock(return_value=version_id)),  # insert version
             MagicMock(),  # update current_version_id
+            MagicMock(scalar_one=MagicMock(return_value=uuid.uuid4())),  # index job
         ]
         conn.execute.side_effect = results
 
@@ -169,8 +170,8 @@ class TestApproveCard:
             card=_sample_card(),
         )
 
-        # 4 DB statements: update card, upsert document, insert version, set current_version_id
-        assert conn.execute.await_count == 4
+        # Update card, upsert document, insert version, set current version, enqueue indexing
+        assert conn.execute.await_count == 5
 
 
 # ---------------------------------------------------------------------------

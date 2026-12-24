@@ -34,7 +34,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -94,7 +94,18 @@ def clear_handlers() -> None:
 
 _CLAIM_SQL = sa.text(
     """
-    WITH claimed AS (
+    WITH expired AS (
+        -- A worker that stopped during the last attempt leaves the job "running".
+        -- No attempt remains to claim it again, so close it here.
+        UPDATE onestop.jobs
+        SET status      = 'dead',
+            last_error  = COALESCE(last_error, 'Worker stopped during the last attempt.'),
+            finished_at = now()
+        WHERE status = 'running'
+          AND attempts >= max_attempts
+          AND locked_at + (:lock_s * INTERVAL '1 second') < now()
+    ),
+    claimed AS (
         SELECT id
         FROM onestop.jobs
         WHERE (
@@ -147,7 +158,7 @@ async def enqueue(
         kind=kind,
         payload=effective_payload,
         idempotency_key=idempotency_key,
-        run_after=run_after if run_after is not None else datetime.now(UTC),
+        run_after=run_after if run_after is not None else sa.text("now()"),
     )
     if idempotency_key is not None:
         # On conflict, keep the existing row unchanged and return its id.

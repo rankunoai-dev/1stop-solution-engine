@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.modules.ingestion.doc_types import AdrStatus, DocType
-from src.modules.ingestion.onestop_yaml import OneStopYaml
+from src.modules.ingestion.onestop_yaml import OneStopYaml, ParseError
 from src.modules.ingestion.pipeline import (
     ContentProvider,
     FileClassification,
@@ -444,8 +444,8 @@ class TestSyncSourceMocked:
         assert result.chunks_inserted == 0
         assert result.files_deleted == 0
 
-    async def test_invalid_1stop_yaml_falls_back_to_defaults(self):
-        """Malformed 1stop.yaml is silently skipped; sync continues with defaults."""
+    async def test_invalid_1stop_yaml_stops_the_sync(self):
+        """Defaults would drop the restricted rules, so a malformed file is an error."""
         source_id = uuid.uuid4()
         space_id = uuid.uuid4()
         tool_id = uuid.uuid4()
@@ -470,10 +470,8 @@ class TestSyncSourceMocked:
             paths=[],
             files={"1stop.yaml": "not: valid: yaml: [[["},
         )
-        result = await sync_source(conn, source_id, provider, _MockEmbedder())
-
-        assert not result.source_skipped
-        assert result.files_new_version == 0
+        with pytest.raises(ParseError):
+            await sync_source(conn, source_id, provider, _MockEmbedder())
 
 
 class TestPipelineHelpersMocked:

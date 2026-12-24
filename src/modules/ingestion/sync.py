@@ -1,9 +1,9 @@
 """Ingestion job handler and schedule registration (R1.8).
 
 The worker picks up ``ingestion.sync_source`` jobs whose payload carries
-``source_id``.  The ContentProvider factory is not wired until R1.3 (GitHub)
-and R1.4 (Drive); until then the handler raises ``NotImplementedError`` for
-unsupported source kinds.
+``source_id``.  Only the kinds in ``SYNCABLE_SOURCE_KINDS`` have a remote to
+read; other kinds (tool cards and FAQs are ``manual``) are skipped.  Documents
+written by the app are embedded by ``ingestion.index_document`` jobs instead.
 
 Usage::
 
@@ -25,12 +25,34 @@ from src.modules.platform import jobs
 from src.modules.platform.tables import t_sources
 
 __all__ = [
+    "INDEX_DOCUMENT_KIND",
+    "SYNCABLE_SOURCE_KINDS",
     "SYNC_SOURCE_KIND",
+    "enqueue_index_document",
     "enqueue_sync_source",
     "register_handlers",
 ]
 
 SYNC_SOURCE_KIND = "ingestion.sync_source"
+INDEX_DOCUMENT_KIND = "ingestion.index_document"
+SYNCABLE_SOURCE_KINDS: tuple[str, ...] = ("github_repo",)
+
+# Reuse a sync job that has not finished; run a waiting retry straight away.
+_PENDING_SYNC_SQL = sa.text(
+    """
+    UPDATE onestop.jobs
+    SET run_after = CASE WHEN status = 'running' THEN run_after ELSE LEAST(run_after, now()) END
+    WHERE id = (
+        SELECT id FROM onestop.jobs
+        WHERE kind = :kind
+          AND payload->>'source_id' = :source_id
+          AND status IN ('queued', 'failed', 'running')
+        ORDER BY created_at
+        LIMIT 1
+    )
+    RETURNING id
+    """
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -45,9 +67,22 @@ async def enqueue_sync_source(
     """Enqueue a sync job for *source_id* and return the job id.
 
     When *revision* is provided, the idempotency key deduplicates repeated
-    requests for that revision.  Otherwise a unique key is generated so manual
-    and scheduled re-syncs are not suppressed by an earlier completed job.
+    requests for that revision.  Otherwise an unfinished job for the source is
+    reused, so a double click starts one sync, and a finished one never blocks
+    the next request.
     """
+    if revision is None and run_after is None:
+        # Serialise requests for one source; released when the caller commits.
+        await conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"sync:{source_id}"}
+        )
+        pending = await conn.execute(
+            _PENDING_SYNC_SQL, {"kind": SYNC_SOURCE_KIND, "source_id": str(source_id)}
+        )
+        pending_id = pending.scalar_one_or_none()
+        if pending_id is not None:
+            return uuid.UUID(str(pending_id))  # type: ignore[unreachable]
+
     kwargs: dict[str, Any] = {}
     if run_after is not None:
         kwargs["run_after"] = run_after
@@ -63,6 +98,30 @@ async def enqueue_sync_source(
         idempotency_key=ikey,
         **kwargs,
     )
+
+
+async def enqueue_index_document(
+    conn: AsyncConnection, document_id: uuid.UUID, version_id: uuid.UUID
+) -> uuid.UUID:
+    """Enqueue chunking and embedding of an app-written document version."""
+    return await jobs.enqueue(
+        conn,
+        INDEX_DOCUMENT_KIND,
+        {"document_id": str(document_id)},
+        idempotency_key=f"index:{version_id}",
+    )
+
+
+async def _handle_index_document(job: jobs.ClaimedJob) -> None:
+    """Job handler: make a published card or FAQ searchable."""
+    from src.integrations.embeddings.fastembed_local import FastEmbedLocal  # noqa: PLC0415
+    from src.modules.ingestion.pipeline import index_document  # noqa: PLC0415
+    from src.modules.platform.db import transaction  # noqa: PLC0415
+
+    document_id = uuid.UUID(job.payload["document_id"])
+    async with transaction() as conn:
+        count = await index_document(conn, document_id, FastEmbedLocal())
+    _logger.info("indexed document %s: %d chunk(s)", document_id, count)
 
 
 class _PrefetchedProvider:
@@ -91,7 +150,7 @@ def _prefetch_provider(
 
     Returns ``None`` if *provider* is already at *last_revision*.
     """
-    from src.modules.ingestion.onestop_yaml import OneStopYaml, ParseError  # noqa: PLC0415
+    from src.modules.ingestion.onestop_yaml import OneStopYaml  # noqa: PLC0415
 
     current_rev = provider.current_revision()
     if last_revision == current_rev:
@@ -101,10 +160,7 @@ def _prefetch_provider(
     yaml_text = provider.read_file("1stop.yaml")
     if yaml_text:
         files["1stop.yaml"] = yaml_text
-        try:
-            cfg = OneStopYaml.from_text(yaml_text)
-        except ParseError:
-            cfg = OneStopYaml()
+        cfg = OneStopYaml.from_text(yaml_text)  # an invalid file stops the sync
     else:
         cfg = OneStopYaml()
 
@@ -134,6 +190,8 @@ async def _handle_sync_source(job: jobs.ClaimedJob) -> None:
     kind = source_data["kind"]
     if kind == "github_repo":
         await _sync_github(source_id, source_data)
+    elif kind == "manual":
+        _logger.info("sync job %s: source %s has no remote; nothing to sync", job.id, source_id)
     else:
         raise NotImplementedError(f"ContentProvider for kind={kind!r} not implemented")
 
@@ -190,3 +248,4 @@ async def _sync_github(
 def register_handlers() -> None:
     """Register all ingestion job handlers with the job queue."""
     jobs.register(SYNC_SOURCE_KIND, _handle_sync_source)
+    jobs.register(INDEX_DOCUMENT_KIND, _handle_index_document)
