@@ -1,4 +1,5 @@
 import { SafeMarkdown } from './SafeMarkdown'
+import type { CitationItem } from '../api/types'
 
 interface Props {
   role: 'user' | 'assistant'
@@ -8,6 +9,19 @@ interface Props {
   isError?: boolean
   abstained?: boolean
   capReached?: boolean
+  capScope?: string | null
+  citations?: CitationItem[]
+}
+
+function capMessage(scope: string | null | undefined): string {
+  switch (scope) {
+    case 'month':
+      return 'Monthly spend cap reached. Try again next month.'
+    case 'kill_switch':
+      return 'Assistant is temporarily paused by an admin.'
+    default:
+      return 'Daily spend cap reached. Try again tomorrow.'
+  }
 }
 
 export function MessageBubble({
@@ -18,6 +32,8 @@ export function MessageBubble({
   isError = false,
   abstained = false,
   capReached = false,
+  capScope = null,
+  citations = [],
 }: Props) {
   const cls = [
     'message-bubble',
@@ -42,10 +58,10 @@ export function MessageBubble({
           <span className="message-bubble__abstain-label">No relevant sources found.</span>
         )}
         {capReached && (
-          <span className="message-bubble__cap-label">Daily spend cap reached. Try again tomorrow.</span>
+          <span className="message-bubble__cap-label">{capMessage(capScope)}</span>
         )}
         {!abstained && !capReached && role === 'assistant' ? (
-          <SafeMarkdown text={text} />
+          <SafeMarkdown text={text} citations={citations} />
         ) : (
           text
         )}

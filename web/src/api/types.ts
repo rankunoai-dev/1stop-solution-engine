@@ -28,6 +28,43 @@ export interface SourceItem {
   doc_date: string | null
 }
 
+// Chat — citation item from SSE citation event or stored conversation
+export interface CitationItem {
+  label: number
+  chunk_id: string
+  tool?: string
+  title?: string
+  path?: string
+  heading_path?: string[]
+  doc_date?: string | null
+}
+
+// Chat — conversation history
+export interface ConversationSummary {
+  id: string
+  channel: string
+  created_at: string | null
+  last_message_at: string | null
+}
+
+export interface ConversationMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string | null
+  abstained: boolean
+  cache_hit: boolean
+  created_at: string | null
+  citations: CitationItem[]
+}
+
+export interface ConversationDetail {
+  id: string
+  channel: string
+  created_at: string | null
+  last_message_at: string | null
+  messages: ConversationMessage[]
+}
+
 // Chat SSE events
 export type SSEEvent =
   | { type: 'status'; state: string; conversation_id: string }

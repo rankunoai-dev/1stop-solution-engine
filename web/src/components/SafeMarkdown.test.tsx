@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render } from '@testing-library/react'
 import { SafeMarkdown } from './SafeMarkdown'
 
 describe('SafeMarkdown', () => {
@@ -21,14 +21,31 @@ describe('SafeMarkdown', () => {
     expect(code?.textContent).toBe('npm install')
   })
 
-  it('renders https links as <a> elements', () => {
+  it('allows https links on rankuno.com and our GitHub organisation', () => {
     const { container } = render(
-      <SafeMarkdown text="see [docs](https://example.com) here" />,
+      <SafeMarkdown text="[internal](https://docs.rankuno.com/a) and [repo](https://github.com/rankunoai-dev/1stop)" />,
     )
-    const a = container.querySelector('a')
-    expect(a).not.toBeNull()
-    expect(a?.getAttribute('href')).toBe('https://example.com')
-    expect(a?.getAttribute('rel')).toContain('noopener')
+    const links = Array.from(container.querySelectorAll('a'))
+    expect(links).toHaveLength(2)
+    expect(links[0]?.getAttribute('href')).toBe('https://docs.rankuno.com/a')
+    expect(links[0]?.getAttribute('rel')).toContain('noopener')
+    expect(links[1]?.getAttribute('href')).toBe('https://github.com/rankunoai-dev/1stop')
+  })
+
+  it('blocks arbitrary external https links and renders plain label text', () => {
+    const { container } = render(
+      <SafeMarkdown text="see [docs](https://example.com) and [evil](https://rankuno.com.evil.test)" />,
+    )
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).toContain('docs')
+    expect(container.textContent).toContain('evil')
+  })
+
+  it('blocks GitHub links outside our organisation', () => {
+    const { container } = render(
+      <SafeMarkdown text="[a](https://github.com/evil/repo) [b](https://gist.github.com/rankunoai-dev/1) [c](https://github.com/)" />,
+    )
+    expect(container.querySelector('a')).toBeNull()
   })
 
   it('does not render javascript: links as anchors', () => {
@@ -36,7 +53,6 @@ describe('SafeMarkdown', () => {
       <SafeMarkdown text="[click](javascript:alert(1))" />,
     )
     expect(container.querySelector('a')).toBeNull()
-    // The link text should still be visible
     expect(container.textContent).toContain('click')
   })
 
@@ -51,9 +67,7 @@ describe('SafeMarkdown', () => {
     const { container } = render(
       <SafeMarkdown text="<script>alert(1)</script>" />,
     )
-    // No script element should be present
     expect(container.querySelector('script')).toBeNull()
-    // The text should appear verbatim
     expect(container.textContent).toContain('<script>')
   })
 
@@ -71,5 +85,23 @@ describe('SafeMarkdown', () => {
     const pre = container.querySelector('pre')
     expect(pre).not.toBeNull()
     expect(pre?.querySelector('code')?.textContent).toContain('const x = 1')
+  })
+
+  it('renders matching inline [n] citations as badges outside code', () => {
+    const { container } = render(
+      <SafeMarkdown
+        text="Use deploy [1] and `arr[1]` not [9]."
+        citations={[
+          { label: 1, chunk_id: 'c1', tool: 'rae', title: 'Deploy', path: 'docs/deploy.md' },
+        ]}
+      />,
+    )
+    const badges = Array.from(container.querySelectorAll('sup.md-citation'))
+    expect(badges).toHaveLength(1)
+    expect(badges[0]?.textContent).toBe('[1]')
+    expect(badges[0]?.getAttribute('title')).toContain('rae')
+    expect(badges[0]?.getAttribute('title')).toContain('docs/deploy.md')
+    expect(container.textContent).toContain('arr[1]')
+    expect(container.textContent).toContain('[9]')
   })
 })

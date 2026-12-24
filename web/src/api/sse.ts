@@ -19,8 +19,6 @@ export function parseSSEEvent(raw: string): SSEEvent | null {
 }
 
 export interface StreamChatOptions {
-  model?: string
-  max_tokens?: number
   conversation_id?: string | null
   scope_tool_id?: string | null
 }
@@ -31,8 +29,6 @@ export async function* streamChat(
 ): AsyncGenerator<SSEEvent> {
   const token = getCsrfToken()
   const body: Record<string, unknown> = { message }
-  if (options.model !== undefined) body.model = options.model
-  if (options.max_tokens !== undefined) body.max_tokens = options.max_tokens
   if (options.conversation_id != null) body.conversation_id = options.conversation_id
   if (options.scope_tool_id != null) body.scope_tool_id = options.scope_tool_id
 
