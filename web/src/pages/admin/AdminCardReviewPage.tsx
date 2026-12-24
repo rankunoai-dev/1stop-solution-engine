@@ -36,7 +36,7 @@ export function AdminCardReviewPage() {
         setFields(initial)
       })
       .catch((e: unknown) => {
-        if (e instanceof Error && e.message === 'Not Found') {
+        if (e instanceof Error && (e.message === 'Card not found' || e.message === 'Not Found')) {
           // No card yet — start empty
           setCard({ tool_id: toolId, state: 'draft', card: {}, evidence: {}, drafted_model: null, version: 0 })
         } else {

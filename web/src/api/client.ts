@@ -6,6 +6,9 @@ let csrfToken: string | null = null
 export function setCsrfToken(t: string): void {
   csrfToken = t
 }
+export function clearCsrfToken(): void {
+  csrfToken = null
+}
 export function getCsrfToken(): string | null {
   return csrfToken
 }
@@ -70,7 +73,7 @@ export const api = {
   adminSpend: (days?: number) =>
     apiFetch<SpendResponse>(`/admin/spend${days !== undefined ? `?days=${days}` : ''}`),
   setKillSwitch: (enabled: boolean) =>
-    apiFetch<Record<string, never>>('/admin/spend/kill-switch', {
+    apiFetch<{ kill_switch: boolean }>('/admin/spend/kill-switch', {
       method: 'POST',
       body: JSON.stringify({ enabled }),
     }),

@@ -6,7 +6,8 @@ import type { JobRow } from '../../api/types'
 
 const POLL_INTERVAL = 10_000
 
-function fmtDate(iso: string): string {
+function fmtDate(iso: string | null): string {
+  if (iso === null) return '—'
   return new Date(iso).toLocaleString()
 }
 
@@ -98,9 +99,9 @@ export function AdminJobsPage() {
               onChange={(e) => setStatusFilter(e.target.value)}
             >
               <option value="">All</option>
-              <option value="pending">pending</option>
+              <option value="queued">queued</option>
               <option value="running">running</option>
-              <option value="done">done</option>
+              <option value="succeeded">succeeded</option>
               <option value="failed">failed</option>
               <option value="dead">dead</option>
             </select>
