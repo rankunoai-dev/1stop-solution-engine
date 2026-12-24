@@ -32,7 +32,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.modules.api.deps import current_user, get_db_conn, streaming_user
+from src.modules.api.deps import current_user, get_db_conn, streaming_user, verify_csrf
 from src.modules.assistant.answer import answer_stream
 from src.modules.platform.auth import UserRow
 from src.modules.platform.db import get_engine
@@ -76,7 +76,7 @@ class FeedbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rating: int = Field(..., description="Must be -1 or 1")
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=2000)
     message_id: uuid.UUID | None = Field(
         default=None, description="Answer being rated; defaults to the latest one"
     )
@@ -337,6 +337,7 @@ async def submit_feedback(
     conversation_id: uuid.UUID,
     request: FeedbackRequest,
     user: UserRow = Depends(current_user),
+    _csrf: None = Depends(verify_csrf),
     conn: AsyncConnection = Depends(get_db_conn),
 ) -> dict[str, object]:
     """Submit thumbs-up / thumbs-down feedback for a conversation.
