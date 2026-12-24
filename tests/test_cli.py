@@ -47,27 +47,27 @@ class TestMigrateCommand:
 
 
 class TestWorkerCommand:
-    def test_worker_default_kinds(self):
-        runner = CliRunner()
+    def _run(self, *args: str) -> list[list[str]]:
+        """Run ``onestop worker`` and return the kinds given to each loop."""
         mock_loop = MagicMock()
         mock_loop.run_until_stopped = AsyncMock(return_value=None)
-
-        with patch("src.modules.platform.worker.WorkerLoop", return_value=mock_loop) as mock_cls:
-            result = runner.invoke(cli, ["worker"])
-
-        mock_cls.assert_called_once_with(kinds=["send_login_email", "spend_alert"])
+        with patch("src.modules.platform.handlers.WorkerLoop", return_value=mock_loop) as mock_cls:
+            result = CliRunner().invoke(cli, ["worker", *args])
         assert result.exit_code == 0
+        return [call.kwargs["kinds"] for call in mock_cls.call_args_list]
+
+    def test_worker_handles_every_registered_kind(self):
+        from src.modules.platform import jobs  # noqa: PLC0415
+
+        emails, others = self._run()
+        assert "send_login_email" in emails
+        assert sorted(emails + others) == sorted(jobs.registered_kinds())
 
     def test_worker_custom_kinds(self):
-        runner = CliRunner()
-        mock_loop = MagicMock()
-        mock_loop.run_until_stopped = AsyncMock(return_value=None)
-
-        with patch("src.modules.platform.worker.WorkerLoop", return_value=mock_loop) as mock_cls:
-            result = runner.invoke(cli, ["worker", "--kinds", "registry.sync,send_login_email"])
-
-        mock_cls.assert_called_once_with(kinds=["registry.sync", "send_login_email"])
-        assert result.exit_code == 0
+        assert self._run("--kinds", "weekly_sync,send_login_email") == [
+            ["send_login_email"],
+            ["weekly_sync"],
+        ]
 
     def test_worker_help(self):
         runner = CliRunner()
