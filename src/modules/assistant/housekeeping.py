@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 from src.modules.platform import jobs
 from src.modules.platform.db import transaction
-from src.modules.platform.tables import t_messages
+from src.modules.platform.tables import t_feedback, t_messages
 
 __all__ = [
     "CONTENT_RETENTION_DAYS",
@@ -38,18 +38,38 @@ async def _handle_housekeeping(job: jobs.ClaimedJob) -> None:
     """
     _ = job  # no payload needed
     async with transaction() as conn:
-        result = await conn.execute(
+        cutoff = sa.text(f"now() - interval '{CONTENT_RETENTION_DAYS} days'")
+        msg_result = await conn.execute(
             sa.update(t_messages)
             .where(
                 t_messages.c.content.is_not(None),
-                t_messages.c.created_at
-                < sa.text(f"now() - interval '{CONTENT_RETENTION_DAYS} days'"),
+                t_messages.c.created_at < cutoff,
             )
             .values(content=None)
         )
+        fb_result = await conn.execute(
+            sa.update(t_feedback)
+            .where(
+                sa.or_(
+                    t_feedback.c.question_text.is_not(None),
+                    t_feedback.c.answer_text.is_not(None),
+                ),
+                t_feedback.c.created_at < cutoff,
+            )
+            .values(question_text=None, answer_text=None)
+        )
+        # Login codes must not stay readable in the job table.
+        await conn.execute(
+            sa.text(
+                "UPDATE onestop.jobs SET payload = payload - 'code'"
+                " WHERE kind = 'send_login_email' AND payload ? 'code'"
+                "   AND created_at < now() - interval '1 hour'"
+            )
+        )
         _logger.info(
-            "housekeeping: nullified content on %d messages",
-            result.rowcount,
+            "housekeeping: nullified content on %d messages and %d feedback snapshots",
+            msg_result.rowcount,
+            fb_result.rowcount,
         )
 
 

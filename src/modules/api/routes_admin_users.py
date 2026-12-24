@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
+from src.modules.platform.audit import record as audit_record
 from src.modules.platform.auth import UserRow
 from src.modules.platform.tables import t_users
 
@@ -192,13 +193,13 @@ async def create_user(
     Returns 409 if the email address is already registered.
     Returns 422 if the ``role`` is not ``staff`` or ``admin``.
     """
-    _ = admin
     role = body.role.lower()
     if role not in _VALID_ROLES:
         raise HTTPException(status_code=422, detail=f"role must be one of {sorted(_VALID_ROLES)}")
 
     # Check for duplicate email.
-    dup = await conn.execute(sa.select(t_users.c.id).where(t_users.c.email == body.email.lower()))
+    email_lower = body.email.strip().lower()
+    dup = await conn.execute(sa.select(t_users.c.id).where(t_users.c.email == email_lower))
     if dup.fetchone() is not None:
         raise HTTPException(status_code=409, detail="Email already registered.")
 
@@ -206,10 +207,17 @@ async def create_user(
     await conn.execute(
         sa.insert(t_users).values(
             id=new_id,
-            email=body.email.lower(),
+            email=email_lower,
             display_name=body.display_name,
             role=role,
         )
+    )
+    await audit_record(
+        conn,
+        action="user.created",
+        target=f"user:{new_id}",
+        actor_user_id=admin.id,
+        detail={"role": role},
     )
     row = await conn.execute(_GET_USER_STATS_SQL, {"user_id": new_id})
     return _stats_row_to_dict(row.mappings().one())
@@ -230,7 +238,8 @@ async def patch_user(
     - Cannot deactivate or demote the last active admin.
     """
     # Validate role if provided.
-    if body.role is not None and body.role not in _VALID_ROLES:
+    role = body.role.lower() if body.role is not None else None
+    if role is not None and role not in _VALID_ROLES:
         raise HTTPException(status_code=422, detail=f"role must be one of {sorted(_VALID_ROLES)}")
 
     # Fetch the target user.
@@ -248,13 +257,15 @@ async def patch_user(
     target_id: uuid.UUID = uuid.UUID(str(target_row["id"]))
     target_is_admin: bool = target_row["role"] == "admin"
 
-    # Guard: cannot deactivate self.
+    # Guard: cannot deactivate or demote self.
     if body.is_active is False and target_id == admin.id:
         raise HTTPException(status_code=422, detail="Cannot deactivate your own account.")
+    if role is not None and role != "admin" and target_id == admin.id:
+        raise HTTPException(status_code=422, detail="Cannot demote your own account.")
 
     # Guard: cannot remove the last admin.
     will_lose_admin = target_is_admin and (
-        body.is_active is False or (body.role is not None and body.role != "admin")
+        body.is_active is False or (role is not None and role != "admin")
     )
     if will_lose_admin:
         count_result = await conn.execute(_COUNT_OTHER_ADMINS_SQL, {"target_id": target_id})
@@ -269,13 +280,23 @@ async def patch_user(
     values: dict[str, Any] = {}
     if body.is_active is not None:
         values["is_active"] = body.is_active
-    if body.role is not None:
-        values["role"] = body.role
+    if role is not None:
+        values["role"] = role
     if body.display_name is not None:
         values["display_name"] = body.display_name
 
     if values:
         await conn.execute(sa.update(t_users).where(t_users.c.id == user_id).values(**values))
+        await audit_record(
+            conn,
+            action="user.updated",
+            target=f"user:{user_id}",
+            actor_user_id=admin.id,
+            detail={
+                "before": {"role": target_row["role"], "is_active": target_row["is_active"]},
+                "changes": values,
+            },
+        )
 
     updated = await conn.execute(_GET_USER_STATS_SQL, {"user_id": user_id})
     return _stats_row_to_dict(updated.mappings().one())

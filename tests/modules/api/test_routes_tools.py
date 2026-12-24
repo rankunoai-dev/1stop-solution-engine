@@ -166,7 +166,7 @@ class TestListToolsIntegration:
     ) -> None:
         from tests.modules.api.test_routes_chat import _login as _do_login  # noqa: PLC0415
 
-        token = await _do_login(client, db_conn, f"tools-{uuid.uuid4()}@test.com")
+        token, _ = await _do_login(client, db_conn, f"tools-{uuid.uuid4()}@test.com")
         res = await client.get("/api/v1/tools", cookies={"session": token})
         assert res.status_code == 200
         assert res.json() == []
@@ -178,11 +178,9 @@ class TestListToolsIntegration:
     ) -> None:
         from tests.modules.api.test_routes_chat import _login as _do_login  # noqa: PLC0415
 
-        space_id = await _create_space(db_conn, slug=f"internal-{uuid.uuid4()}")
-        # Insert via raw SQL because the endpoint looks for slug="internal";
-        # to avoid colliding with other tests we update the slug after insert.
-        await db_conn.execute(
-            sa.update(t_spaces).where(t_spaces.c.id == space_id).values(slug="internal")
+        # The internal space is seeded by the first migration.
+        space_id = await db_conn.scalar(
+            sa.select(t_spaces.c.id).where(t_spaces.c.slug == "internal")
         )
         tool_id = uuid.uuid4()
         await db_conn.execute(
@@ -194,7 +192,7 @@ class TestListToolsIntegration:
                 summary="Does stuff",
             )
         )
-        token = await _do_login(client, db_conn, f"tools2-{uuid.uuid4()}@test.com")
+        token, _ = await _do_login(client, db_conn, f"tools2-{uuid.uuid4()}@test.com")
         res = await client.get("/api/v1/tools", cookies={"session": token})
         assert res.status_code == 200
         data = res.json()

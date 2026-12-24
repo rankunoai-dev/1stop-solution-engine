@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
+from src.modules.platform.audit import record as audit_record
 from src.modules.platform.auth import UserRow
 from src.modules.platform.spend import PersistedSpendGuard
 
@@ -123,4 +124,11 @@ async def set_kill_switch(
     """
     guard = PersistedSpendGuard.from_settings()
     await guard.set_kill_switch(conn, body.enabled, actor_id=admin.id)
+    await audit_record(
+        conn,
+        action="spend.kill_switch",
+        target="settings:llm.kill_switch",
+        actor_user_id=admin.id,
+        detail={"kill_switch": body.enabled},
+    )
     return {"kill_switch": body.enabled}
