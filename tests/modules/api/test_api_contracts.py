@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -65,6 +66,14 @@ class TestMeReturnsCsrfToken:
         assert body["csrf_token"] == generate_csrf_token(raw_session, secret)
 
 
+@pytest.fixture
+def _no_audit() -> Iterator[None]:
+    """Skip audit entries, so the mocked results match with and without them."""
+    with patch("src.modules.api.routes_admin_users.audit_record", AsyncMock(), create=True):
+        yield
+
+
+@pytest.mark.usefixtures("_no_audit")
 class TestAdminUsersReturnFullStats:
     def test_create_user_returns_stats_fields(self) -> None:
         admin = _make_user("admin")
