@@ -352,6 +352,7 @@ class TestCitationsMappedToChunks:
             history_result,  # _load_history
             MagicMock(),  # advisory lock
             kill_switch,  # kill switch
+            kill_switch,  # saved spend caps (none)
             day_total,  # day total
             month_total,  # month total
             MagicMock(),  # guard.record (estimate)
