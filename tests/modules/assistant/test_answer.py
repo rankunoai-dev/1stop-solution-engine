@@ -579,7 +579,7 @@ class TestChatRagHardening:
         assert guard_mock.settle.call_args.kwargs["status"] == "error"
         fake_provider.aclose.assert_awaited_once()
 
-    async def test_release_lock_before_stream_commits_before_streaming(self) -> None:
+    async def test_connection_is_given_back_while_the_model_writes(self) -> None:
         from src.integrations.llm.base import Delta, Usage  # noqa: PLC0415
         from src.modules.assistant.answer import answer_stream  # noqa: PLC0415
 
@@ -601,7 +601,17 @@ class TestChatRagHardening:
         async def _commit_spy() -> None:
             events_order.append("commit")
 
+        async def _close_spy() -> None:
+            events_order.append("close")
+
         mock_conn.commit = AsyncMock(side_effect=_commit_spy)
+        mock_conn.close = AsyncMock(side_effect=_close_spy)
+        second_conn = AsyncMock()
+        second_conn.execute.return_value = mock_conn.execute.return_value
+
+        async def _reopen() -> AsyncMock:
+            events_order.append("reopen")
+            return second_conn
 
         async def _stream_spy(messages, *, max_tokens, temperature):  # type: ignore[no-untyped-def]
             events_order.append("stream_start")
@@ -644,11 +654,14 @@ class TestChatRagHardening:
                     space_id,
                     session_id=uuid.uuid4(),
                     is_admin=True,
-                    release_lock_before_stream=True,
+                    reopen=_reopen,
                 )
             )
 
-        assert events_order.index("commit") < events_order.index("stream_start")
+        assert events_order == ["commit", "close", "stream_start", "reopen"]
+        assert guard_mock.settle.call_args.args[0] is second_conn
+        second_conn.commit.assert_awaited()
+        second_conn.close.assert_awaited()
         assert guard_mock.record.call_args.kwargs["session_id"] is not None
 
     async def test_followup_skips_global_cache_and_passes_admin_and_min_sim(self) -> None:

@@ -19,7 +19,7 @@ import html
 import logging
 import re
 import uuid
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -458,7 +458,7 @@ async def answer_stream(
     settings: OneStopSettings | None = None,
     session_id: uuid.UUID | None = None,
     is_admin: bool = False,
-    release_lock_before_stream: bool = False,
+    reopen: Callable[[], Awaitable[AsyncConnection]] | None = None,
 ) -> AsyncGenerator[str, None]:
     r"""Stream SSE-encoded events for one answer-pipeline request.
 
@@ -487,8 +487,11 @@ async def answer_stream(
         settings: Application settings; defaults to the process singleton.
         session_id: Optional authenticated session UUID for spend attribution.
         is_admin: Whether the caller may retrieve restricted documents.
-        release_lock_before_stream: Commit after spend reservation so the
-            advisory lock is released before streaming begins.
+        reopen: Opens a new database connection.  When given, the turn is
+            committed in short steps and *conn* is closed while the model
+            writes, so a waiting chat holds neither the spend lock nor a
+            pooled connection.  Without it everything runs on *conn* and the
+            caller commits.
 
     Yields:
         SSE-encoded event strings.
@@ -566,7 +569,7 @@ async def answer_stream(
                 cited_chunks=cited_cached,
                 cited_labels=[c.label for c in cited_cached],
             )
-            if release_lock_before_stream:
+            if reopen is not None:
                 await conn.commit()
             yield encode_sse(
                 DoneEvent(
@@ -636,7 +639,7 @@ async def answer_stream(
                 cost=Decimal("0"),
                 cited_chunks=[],
             )
-            if release_lock_before_stream:
+            if reopen is not None:
                 await conn.commit()
             yield encode_sse(
                 AbstainEvent(
@@ -693,7 +696,7 @@ async def answer_stream(
                     session_id=session_id,
                 )
             except CapExceededError as exc:
-                if release_lock_before_stream:
+                if reopen is not None:
                     await conn.commit()
                 scope_map = {
                     "day_cap": "day",
@@ -712,10 +715,11 @@ async def answer_stream(
                 )
                 return
 
-            if release_lock_before_stream:
-                # Commit now so pg_advisory_xact_lock is released immediately
-                # before the multi-second LLM stream begins.
+            if reopen is not None:
+                # The commit releases pg_advisory_xact_lock and the close returns
+                # the connection to the pool before the multi-second LLM stream.
                 await conn.commit()
+                await conn.close()
 
             # Step 7: emit answering status
             yield encode_sse(StatusEvent(state="answering", conversation_id=conversation_id_str))
@@ -760,6 +764,8 @@ async def answer_stream(
 
                 usage = await provider.get_usage()
 
+                if reopen is not None:
+                    conn = await reopen()
                 await guard.settle(
                     conn,
                     call_id,
@@ -773,6 +779,8 @@ async def answer_stream(
                     "Error during LLM streaming for conversation %s", conversation_id_str
                 )
                 try:
+                    if reopen is not None and conn.closed:
+                        conn = await reopen()
                     await guard.settle(
                         conn,
                         call_id,
@@ -782,7 +790,7 @@ async def answer_stream(
                         status="error",
                         error=str(exc)[:500],
                     )
-                    if release_lock_before_stream:
+                    if reopen is not None:
                         await conn.commit()
                 except Exception:
                     _logger.exception("Failed to record LLM failure row")
@@ -831,7 +839,7 @@ async def answer_stream(
                     [c.chunk_id for c in context_chunks],
                 )
 
-            if release_lock_before_stream:
+            if reopen is not None:
                 await conn.commit()
 
             yield encode_sse(
@@ -846,6 +854,8 @@ async def answer_stream(
                 )
             )
         finally:
+            if reopen is not None:
+                await conn.close()
             aclose = getattr(provider, "aclose", None)
             if callable(aclose):
                 await aclose()

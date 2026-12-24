@@ -103,8 +103,9 @@ async def chat(
 ) -> StreamingResponse:
     """Stream an LLM answer for *message* as Server-Sent Events.
 
-    Uses a dedicated connection committed in short steps so the spend-guard
-    advisory lock is never held across the streaming LLM call.
+    Uses its own connections in short steps: one until the question is ready for
+    the model and one to save the answer.  None is held while the model writes,
+    so slow answers do not use up the connection pool.
     """
     from src.modules.assistant.events import ErrorEvent, encode_sse  # noqa: PLC0415
 
@@ -163,7 +164,7 @@ async def chat(
                 user.id,
                 session_id=session_id,
                 is_admin=user.role == "admin",
-                release_lock_before_stream=True,
+                reopen=get_engine().connect,
             ):
                 yield event
 
