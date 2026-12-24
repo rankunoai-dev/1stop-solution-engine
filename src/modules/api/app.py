@@ -56,7 +56,7 @@ from src.modules.api.routes_chat import router_chat, router_conversations
 from src.modules.api.routes_tools import router_tools
 from src.modules.platform.auth import bootstrap_admin
 from src.modules.platform.db import transaction
-from src.modules.platform.handlers import DEFAULT_WORKER_KINDS, register_all_handlers
+from src.modules.platform.handlers import build_worker_loops, register_all_handlers
 from src.modules.platform.settings import get_onestop_settings
 from src.modules.platform.worker import WorkerLoop
 
@@ -83,18 +83,18 @@ def create_app() -> FastAPI:
             async with transaction() as conn:
                 await bootstrap_admin(conn, s.bootstrap_admin_email)
 
-        worker_loop: WorkerLoop | None = None
-        worker_task: asyncio.Task[None] | None = None
+        worker_loops: list[WorkerLoop] = []
+        worker_tasks: list[asyncio.Task[None]] = []
         if os.environ.get("ONESTOP_RUN_WORKER", "1") == "1" and s.database_url:
-            worker_loop = WorkerLoop(kinds=list(DEFAULT_WORKER_KINDS))
-            worker_task = asyncio.create_task(worker_loop.run_until_stopped())
-            _logger.info("Background worker started for kinds=%s", ",".join(DEFAULT_WORKER_KINDS))
+            worker_loops = build_worker_loops()
+            worker_tasks = [asyncio.create_task(w.run_until_stopped()) for w in worker_loops]
+            _logger.info("Background worker started with %d loops", len(worker_loops))
         try:
             yield
         finally:
-            if worker_loop is not None:
+            for worker_loop in worker_loops:
                 worker_loop.stop()
-            if worker_task is not None:
+            for worker_task in worker_tasks:
                 worker_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await worker_task

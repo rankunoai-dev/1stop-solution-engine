@@ -11,13 +11,13 @@ from pydantic import SecretStr
 
 from src.modules.platform import jobs
 from src.modules.platform.handlers import (
-    DEFAULT_WORKER_KINDS,
     SEND_LOGIN_EMAIL_KIND,
     SPEND_ALERT_KIND,
     WEEKLY_SYNC_KIND,
     _handle_send_login_email,
     _handle_spend_alert,
     _handle_weekly_sync,
+    build_worker_loops,
     register_all_handlers,
     register_handlers,
 )
@@ -58,10 +58,18 @@ class TestHandlerRegistration:
         assert SPEND_ALERT_KIND in jobs._HANDLERS
         assert WEEKLY_SYNC_KIND in jobs._HANDLERS
 
-    def test_register_all_handlers_covers_default_worker_kinds(self) -> None:
+    def test_emails_run_in_their_own_loop(self) -> None:
         register_all_handlers()
-        for kind in DEFAULT_WORKER_KINDS:
-            assert kind in jobs._HANDLERS, f"missing handler for {kind}"
+        emails, rest = build_worker_loops()
+        assert emails._kinds == [SEND_LOGIN_EMAIL_KIND, SPEND_ALERT_KIND]
+        assert {"ingestion.sync_source", "housekeeping", WEEKLY_SYNC_KIND} <= set(rest._kinds)
+        assert sorted(emails._kinds + rest._kinds) == jobs.registered_kinds()
+        assert [emails._run_scheduler, rest._run_scheduler] == [True, False]
+
+    def test_only_requested_kinds_are_handled(self) -> None:
+        (loop,) = build_worker_loops(["housekeeping"])
+        assert loop._kinds == ["housekeeping"]
+        assert loop._run_scheduler is True
 
 
 class TestSendLoginEmailHandler:
@@ -173,7 +181,7 @@ class TestWeeklySyncHandler:
         with (
             patch("src.modules.platform.handlers.transaction", _fake_tx(conn)),
             patch(
-                "src.modules.platform.handlers.jobs.enqueue",
+                "src.modules.ingestion.sync.enqueue_sync_source",
                 new_callable=AsyncMock,
                 return_value=uuid.uuid4(),
             ) as mock_enqueue,
@@ -181,8 +189,4 @@ class TestWeeklySyncHandler:
             await _handle_weekly_sync(job)
 
         assert mock_enqueue.await_count == 2
-        assert mock_enqueue.call_args_list[0].args[1] == "ingestion.sync_source"
-        assert mock_enqueue.call_args_list[0].args[2] == {"source_id": str(s1)}
-        assert (
-            mock_enqueue.call_args_list[1].kwargs["idempotency_key"] == f"weekly_sync:{job_id}:{s2}"
-        )
+        assert [call.args[1] for call in mock_enqueue.call_args_list] == [s1, s2]

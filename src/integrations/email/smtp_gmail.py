@@ -9,6 +9,7 @@ access to the database connection and the rate-limit table.
 
 from __future__ import annotations
 
+import asyncio
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -23,6 +24,7 @@ __all__ = ["RATE_LIMIT_KEY", "RATE_LIMIT_WINDOW_S", "GmailSMTPSender"]
 RATE_LIMIT_KEY = "smtp.gmail"
 RATE_LIMIT_WINDOW_S = 3600
 _RATE_LIMIT_PER_HOUR = 450
+_SMTP_TIMEOUT_S = 20
 
 
 class GmailSMTPSender:
@@ -63,7 +65,10 @@ class GmailSMTPSender:
         Raises:
             IntegrationError: if SMTP delivery fails after retries.
         """
-        mime = self._build_mime(message)
+        # smtplib blocks, and the worker shares its event loop with the API.
+        await asyncio.to_thread(self._send_with_retry, self._build_mime(message), message.to)
+
+    def _send_with_retry(self, mime: MIMEMultipart | MIMEText, to: str) -> None:
         policy = retry_policy(
             max_attempts=3,
             retry_on=(smtplib.SMTPException, OSError),
@@ -71,7 +76,7 @@ class GmailSMTPSender:
         try:
             for attempt in policy:
                 with attempt:
-                    self._send_smtp(mime, message.to)
+                    self._send_smtp(mime, to)
         except (smtplib.SMTPException, OSError) as exc:
             raise IntegrationError("smtp", str(exc)) from exc
 
@@ -91,7 +96,7 @@ class GmailSMTPSender:
         return msg
 
     def _send_smtp(self, mime: MIMEMultipart | MIMEText, to: str) -> None:
-        with smtplib.SMTP(self._host, self._port) as smtp:
+        with smtplib.SMTP(self._host, self._port, timeout=_SMTP_TIMEOUT_S) as smtp:
             smtp.ehlo()
             smtp.starttls()
             smtp.login(self._user, self._password)

@@ -3,7 +3,7 @@
 Provides handlers for:
 - ``send_login_email`` — delivers 6-digit OTP login codes via Gmail SMTP.
 - ``spend_alert`` — notifies active admins when LLM spend crosses a threshold.
-- ``weekly_sync`` — fans out ``ingestion.sync_source`` jobs for all active sources.
+- ``weekly_sync`` — fans out ``ingestion.sync_source`` jobs for all active repo sources.
 
 ``register_all_handlers()`` registers these handlers plus the module handlers
 for ingestion sync, daily housekeeping, and weekly feedback digest so both the
@@ -12,6 +12,8 @@ API lifespan worker and the standalone ``onestop worker`` CLI share one list.
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import logging
 import uuid
 from typing import Any
@@ -23,12 +25,13 @@ from src.modules.platform import jobs, mailer
 from src.modules.platform.db import transaction
 from src.modules.platform.settings import OneStopSettings, get_onestop_settings
 from src.modules.platform.tables import t_sources, t_users
+from src.modules.platform.worker import WorkerLoop
 
 __all__ = [
-    "DEFAULT_WORKER_KINDS",
     "SEND_LOGIN_EMAIL_KIND",
     "SPEND_ALERT_KIND",
     "WEEKLY_SYNC_KIND",
+    "build_worker_loops",
     "register_all_handlers",
     "register_handlers",
 ]
@@ -37,13 +40,17 @@ SEND_LOGIN_EMAIL_KIND = "send_login_email"
 SPEND_ALERT_KIND = "spend_alert"
 WEEKLY_SYNC_KIND = "weekly_sync"
 
-DEFAULT_WORKER_KINDS: tuple[str, ...] = (
-    SEND_LOGIN_EMAIL_KIND,
-    SPEND_ALERT_KIND,
-    WEEKLY_SYNC_KIND,
-    "ingestion.sync_source",
-    "housekeeping",
-    "feedback_digest",
+# Kinds that people wait for.  They get a loop of their own, because a loop runs
+# one job at a time and a long sync would hold back every login email.
+_EMAIL_KINDS = frozenset({SEND_LOGIN_EMAIL_KIND, SPEND_ALERT_KIND})
+
+# Modules with a ``register_handlers`` function.  A module that is not part of
+# this build is skipped.
+_HANDLER_MODULES = (
+    "src.modules.ingestion.sync",
+    "src.modules.ingestion.registry_sync",
+    "src.modules.assistant.housekeeping",
+    "src.modules.platform.feedback_digest",
 )
 
 _logger = logging.getLogger(__name__)
@@ -135,17 +142,18 @@ async def _handle_spend_alert(job: jobs.ClaimedJob) -> None:
 
 
 async def _handle_weekly_sync(job: jobs.ClaimedJob) -> None:
-    """Enqueue an ``ingestion.sync_source`` job for every active source."""
+    """Enqueue an ``ingestion.sync_source`` job for every active repo source."""
+    from src.modules.ingestion.sync import enqueue_sync_source  # noqa: PLC0415
+
     async with transaction() as conn:
-        res = await conn.execute(sa.select(t_sources.c.id).where(t_sources.c.status != "disabled"))
+        res = await conn.execute(
+            sa.select(t_sources.c.id).where(
+                t_sources.c.status == "active", t_sources.c.kind == "github_repo"
+            )
+        )
         source_ids = [uuid.UUID(str(row[0])) for row in res.fetchall()]
         for sid in source_ids:
-            await jobs.enqueue(
-                conn,
-                "ingestion.sync_source",
-                {"source_id": str(sid)},
-                idempotency_key=f"weekly_sync:{job.id}:{sid}",
-            )
+            await enqueue_sync_source(conn, sid)
     _logger.info("weekly_sync job=%s: enqueued %d source sync(s)", job.id, len(source_ids))
 
 
@@ -158,17 +166,22 @@ def register_handlers() -> None:
 
 def register_all_handlers() -> None:
     """Register every built-in job handler across platform, ingestion, and assistant."""
-    from src.modules.assistant.housekeeping import (  # noqa: PLC0415
-        register_handlers as register_housekeeping,
-    )
-    from src.modules.ingestion.sync import (  # noqa: PLC0415
-        register_handlers as register_ingestion_sync,
-    )
-    from src.modules.platform.feedback_digest import (  # noqa: PLC0415
-        register_handlers as register_feedback_digest,
-    )
-
     register_handlers()
-    register_ingestion_sync()
-    register_housekeeping()
-    register_feedback_digest()
+    for name in _HANDLER_MODULES:
+        if importlib.util.find_spec(name) is not None:
+            importlib.import_module(name).register_handlers()
+
+
+def build_worker_loops(kinds: list[str] | None = None) -> list[WorkerLoop]:
+    """Return one loop for emails and one for everything else.
+
+    Call ``register_all_handlers`` first.
+
+    Args:
+        kinds: Job kinds to handle; every registered kind when ``None``.
+    """
+    wanted = set(jobs.registered_kinds() if kinds is None else kinds)
+    groups = [sorted(wanted & _EMAIL_KINDS), sorted(wanted - _EMAIL_KINDS)]
+    loops = [group for group in groups if group]
+    # Only one loop needs to run the scheduler.
+    return [WorkerLoop(kinds=group, run_scheduler=i == 0) for i, group in enumerate(loops)]

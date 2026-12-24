@@ -52,6 +52,7 @@ __all__ = [
     "enqueue",
     "fail",
     "register",
+    "registered_kinds",
 ]
 
 _BACKOFF_BASE_S: int = 60
@@ -81,6 +82,11 @@ _HANDLERS: dict[str, AsyncHandlerFn] = {}
 def register(kind: str, handler: AsyncHandlerFn) -> None:
     """Register *handler* as the executor for jobs of *kind*."""
     _HANDLERS[kind] = handler
+
+
+def registered_kinds() -> list[str]:
+    """Return the job kinds that have a handler, sorted."""
+    return sorted(_HANDLERS)
 
 
 def clear_handlers() -> None:
@@ -204,7 +210,12 @@ async def complete(conn: AsyncConnection, job_id: uuid.UUID) -> None:
     await conn.execute(
         sa.update(t_jobs)
         .where(t_jobs.c.id == job_id)
-        .values(status="succeeded", finished_at=sa.text("now()"))
+        .values(
+            status="succeeded",
+            finished_at=sa.text("now()"),
+            # A login code must not stay readable once its email has gone out.
+            payload=t_jobs.c.payload.op("-")("code"),
+        )
     )
 
 

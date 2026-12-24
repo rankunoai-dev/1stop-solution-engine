@@ -56,17 +56,18 @@ def migrate() -> None:
 def worker(kinds: str | None) -> None:
     """Start the background worker loop."""
     from src.modules.platform.handlers import (  # noqa: PLC0415
-        DEFAULT_WORKER_KINDS,
+        build_worker_loops,
         register_all_handlers,
     )
-    from src.modules.platform.worker import WorkerLoop  # noqa: PLC0415
 
     register_all_handlers()
-    kind_list = (
-        [k.strip() for k in kinds.split(",") if k.strip()] if kinds else list(DEFAULT_WORKER_KINDS)
-    )
-    loop = WorkerLoop(kinds=kind_list)
-    asyncio.run(loop.run_until_stopped())
+    kind_list = [k.strip() for k in kinds.split(",") if k.strip()] if kinds else None
+    loops = build_worker_loops(kind_list)
+
+    async def _run() -> None:
+        await asyncio.gather(*(loop.run_until_stopped() for loop in loops))
+
+    asyncio.run(_run())
 
 
 @cli.command(name="sync-now")

@@ -28,6 +28,7 @@ Design notes
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid as _uuid
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -42,6 +43,10 @@ from src.modules.platform.jobs import (
 from src.modules.platform.scheduler import tick
 
 __all__ = ["WorkerLoop"]
+
+_logger = logging.getLogger(__name__)
+
+_MAX_ERROR_DELAY_S = 60.0
 
 
 class WorkerLoop:
@@ -107,10 +112,23 @@ class WorkerLoop:
             await fail(conn, job.id, str(exc))
 
     async def run_until_stopped(self) -> None:
-        """Poll and dispatch indefinitely until ``stop()`` is called."""
+        """Poll and dispatch indefinitely until ``stop()`` is called.
+
+        A database error must not end the loop: nothing restarts it, so emails
+        and syncs would stop until the next deploy.  It is logged and retried
+        with a growing delay instead.
+        """
         self._running = True
+        error_delay_s = self._poll_interval_s
         while self._running:
-            processed = await self.run_once()
+            try:
+                processed = await self.run_once()
+            except Exception:
+                _logger.exception("worker: poll failed; next try in %.0fs", error_delay_s)
+                await asyncio.sleep(error_delay_s)
+                error_delay_s = min(error_delay_s * 2, _MAX_ERROR_DELAY_S)
+                continue
+            error_delay_s = self._poll_interval_s
             if not processed:
                 await asyncio.sleep(self._poll_interval_s)
 

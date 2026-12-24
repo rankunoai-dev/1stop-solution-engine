@@ -63,6 +63,24 @@ class TestWorkerLoopUnit:
         )
         assert not loop._running
 
+    async def test_loop_survives_a_database_error(self) -> None:
+        from unittest.mock import AsyncMock, patch  # noqa: PLC0415
+
+        loop = WorkerLoop(["k"], poll_interval_s=0.01)
+        calls = 0
+
+        async def _run_once() -> bool:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ConnectionError("database restarted")
+            loop.stop()
+            return True
+
+        with patch.object(loop, "run_once", AsyncMock(side_effect=_run_once)):
+            await asyncio.wait_for(loop.run_until_stopped(), timeout=5)
+        assert calls == 2
+
 
 # ---------------------------------------------------------------------------
 # Integration tests (require docker compose up -d db)
@@ -164,3 +182,24 @@ class TestWorkerLoopIntegration:
 
         async with test_engine.begin() as conn:
             await conn.execute(sa.delete(t_jobs).where(t_jobs.c.id.in_(ids)))
+
+    async def test_login_code_is_removed_after_sending(self, test_engine: AsyncEngine):
+        job_id = uuid.uuid4()
+        async with test_engine.begin() as conn:
+            await conn.execute(
+                sa.insert(t_jobs).values(
+                    id=job_id, kind="test.worker.code", payload={"email": "a@b.c", "code": "123456"}
+                )
+            )
+        seen: list[object] = []
+
+        async def _handler(job: object) -> None:
+            seen.append(job.payload["code"])  # type: ignore[attr-defined]
+
+        register("test.worker.code", _handler)
+        loop = WorkerLoop(["test.worker.code"], run_scheduler=False, engine=test_engine)
+        assert await loop.run_once() is True
+        assert seen == ["123456"]
+        async with test_engine.connect() as conn:
+            payload = await conn.execute(sa.select(t_jobs.c.payload).where(t_jobs.c.id == job_id))
+            assert payload.scalar_one() == {"email": "a@b.c"}
