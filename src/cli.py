@@ -16,6 +16,10 @@ import asyncio
 import subprocess
 import sys
 
+# psycopg async requires SelectorEventLoop; Windows defaults to ProactorEventLoop.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 import click
 import uvicorn
 
@@ -46,14 +50,22 @@ def migrate() -> None:
 @cli.command()
 @click.option(
     "--kinds",
-    default="send_login_email,spend_alert",
-    help="Comma-separated job kinds to handle.",
+    default=None,
+    help="Comma-separated job kinds to handle (defaults to all built-in kinds).",
 )
-def worker(kinds: str) -> None:
+def worker(kinds: str | None) -> None:
     """Start the background worker loop."""
+    from src.modules.platform.handlers import (  # noqa: PLC0415
+        DEFAULT_WORKER_KINDS,
+        register_all_handlers,
+    )
     from src.modules.platform.worker import WorkerLoop  # noqa: PLC0415
 
-    loop = WorkerLoop(kinds=kinds.split(","))
+    register_all_handlers()
+    kind_list = (
+        [k.strip() for k in kinds.split(",") if k.strip()] if kinds else list(DEFAULT_WORKER_KINDS)
+    )
+    loop = WorkerLoop(kinds=kind_list)
     asyncio.run(loop.run_until_stopped())
 
 

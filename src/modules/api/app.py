@@ -31,7 +31,7 @@ import logging
 import os
 import sys
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 # psycopg async requires SelectorEventLoop; Windows defaults to ProactorEventLoop.
 # Set this at import time so uvicorn reload subprocesses also get the right policy.
@@ -54,11 +54,11 @@ from src.modules.api.routes_auth import router_auth
 from src.modules.api.routes_catalog import router_catalog
 from src.modules.api.routes_chat import router_chat, router_conversations
 from src.modules.api.routes_tools import router_tools
-from src.modules.assistant.housekeeping import register_handlers as register_housekeeping
 from src.modules.platform.auth import bootstrap_admin
 from src.modules.platform.db import transaction
-from src.modules.platform.feedback_digest import register_handlers as register_feedback_digest
+from src.modules.platform.handlers import DEFAULT_WORKER_KINDS, register_all_handlers
 from src.modules.platform.settings import get_onestop_settings
+from src.modules.platform.worker import WorkerLoop
 
 __all__ = ["app", "create_app"]
 
@@ -75,15 +75,29 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-        """Run startup/shutdown hooks."""
+        """Run startup/shutdown hooks and optional in-process background worker."""
         _ = app  # FastAPI passes the app; not used here
-        register_housekeeping()
-        register_feedback_digest()
+        register_all_handlers()
         s = get_onestop_settings()
         if s.bootstrap_admin_email:
             async with transaction() as conn:
                 await bootstrap_admin(conn, s.bootstrap_admin_email)
-        yield
+
+        worker_loop: WorkerLoop | None = None
+        worker_task: asyncio.Task[None] | None = None
+        if os.environ.get("ONESTOP_RUN_WORKER", "1") == "1" and s.database_url:
+            worker_loop = WorkerLoop(kinds=list(DEFAULT_WORKER_KINDS))
+            worker_task = asyncio.create_task(worker_loop.run_until_stopped())
+            _logger.info("Background worker started for kinds=%s", ",".join(DEFAULT_WORKER_KINDS))
+        try:
+            yield
+        finally:
+            if worker_loop is not None:
+                worker_loop.stop()
+            if worker_task is not None:
+                worker_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker_task
 
     application = FastAPI(title="1Stop API", lifespan=lifespan)
 

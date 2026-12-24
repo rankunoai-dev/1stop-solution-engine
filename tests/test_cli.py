@@ -55,7 +55,9 @@ class TestWorkerCommand:
         with patch("src.modules.platform.worker.WorkerLoop", return_value=mock_loop) as mock_cls:
             result = runner.invoke(cli, ["worker"])
 
-        mock_cls.assert_called_once_with(kinds=["send_login_email", "spend_alert"])
+        from src.modules.platform.handlers import DEFAULT_WORKER_KINDS  # noqa: PLC0415
+
+        mock_cls.assert_called_once_with(kinds=list(DEFAULT_WORKER_KINDS))
         assert result.exit_code == 0
 
     def test_worker_custom_kinds(self):
