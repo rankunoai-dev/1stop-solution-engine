@@ -21,15 +21,15 @@ describe('SafeMarkdown', () => {
     expect(code?.textContent).toBe('npm install')
   })
 
-  it('allows https links on rankuno.com and github.com', () => {
+  it('allows https links on rankuno.com and our GitHub organisation', () => {
     const { container } = render(
-      <SafeMarkdown text="[internal](https://docs.rankuno.com/a) and [repo](https://github.com/rankuno/1stop)" />,
+      <SafeMarkdown text="[internal](https://docs.rankuno.com/a) and [repo](https://github.com/rankunoai-dev/1stop)" />,
     )
     const links = Array.from(container.querySelectorAll('a'))
     expect(links).toHaveLength(2)
     expect(links[0]?.getAttribute('href')).toBe('https://docs.rankuno.com/a')
     expect(links[0]?.getAttribute('rel')).toContain('noopener')
-    expect(links[1]?.getAttribute('href')).toBe('https://github.com/rankuno/1stop')
+    expect(links[1]?.getAttribute('href')).toBe('https://github.com/rankunoai-dev/1stop')
   })
 
   it('blocks arbitrary external https links and renders plain label text', () => {
@@ -39,6 +39,13 @@ describe('SafeMarkdown', () => {
     expect(container.querySelector('a')).toBeNull()
     expect(container.textContent).toContain('docs')
     expect(container.textContent).toContain('evil')
+  })
+
+  it('blocks GitHub links outside our organisation', () => {
+    const { container } = render(
+      <SafeMarkdown text="[a](https://github.com/evil/repo) [b](https://gist.github.com/rankunoai-dev/1) [c](https://github.com/)" />,
+    )
+    expect(container.querySelector('a')).toBeNull()
   })
 
   it('does not render javascript: links as anchors', () => {

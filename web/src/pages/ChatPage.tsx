@@ -67,6 +67,17 @@ function fmtConversationDate(iso: string | null): string {
   })
 }
 
+// Stored messages keep their citations but not the full source list.
+function sourcesFromCitations(citations: CitationItem[]): SourceItem[] {
+  return citations.map((c) => ({
+    label: c.label,
+    tool: c.tool ?? '',
+    title: c.title ?? c.path ?? 'Source',
+    path: c.path ?? '',
+    doc_date: c.doc_date ?? null,
+  }))
+}
+
 export function ChatPage() {
   const [searchParams] = useSearchParams()
   const [messages, setMessages] = useState<Message[]>([])
@@ -139,7 +150,7 @@ export function ChatPage() {
           abstained: m.abstained,
           capReached: false,
           capScope: null,
-          sources: [],
+          sources: sourcesFromCitations(m.citations ?? []),
           citations: m.citations ?? [],
           messageId: m.role === 'assistant' ? m.id : null,
           conversationId: detail.id,

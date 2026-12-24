@@ -1,13 +1,18 @@
 import type { ReactNode } from 'react'
 import type { CitationItem } from '../api/types'
 
-const ALLOWED_HOST_SUFFIXES = ['rankuno.com', 'github.com']
+const ALLOWED_HOST_SUFFIXES = ['rankuno.com']
+// Anyone can publish on github.com, so only our own organisation's pages are linked.
+const ALLOWED_GITHUB_ORGS = ['rankunoai-dev']
 
 function isAllowedHref(href: string): boolean {
   try {
     const url = new URL(href)
     if (url.protocol !== 'https:') return false
     const host = url.hostname.toLowerCase()
+    if (host === 'github.com') {
+      return ALLOWED_GITHUB_ORGS.includes((url.pathname.split('/')[1] ?? '').toLowerCase())
+    }
     return ALLOWED_HOST_SUFFIXES.some(
       (suffix) => host === suffix || host.endsWith(`.${suffix}`),
     )

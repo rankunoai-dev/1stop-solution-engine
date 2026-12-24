@@ -6,7 +6,7 @@ interface Props {
   conversationId: string
 }
 
-export function FeedbackBar({ messageId: _messageId, conversationId }: Props) {
+export function FeedbackBar({ messageId, conversationId }: Props) {
   const [rating, setRating] = useState<-1 | 1 | null>(null)
   const [showReason, setShowReason] = useState(false)
   const [reason, setReason] = useState('')
@@ -20,9 +20,9 @@ export function FeedbackBar({ messageId: _messageId, conversationId }: Props) {
     try {
       const trimmed = note?.trim()
       if (trimmed) {
-        await api.submitFeedback(conversationId, r, trimmed)
+        await api.submitFeedback(conversationId, messageId, r, trimmed)
       } else {
-        await api.submitFeedback(conversationId, r)
+        await api.submitFeedback(conversationId, messageId, r)
       }
       setSubmitted(true)
       setShowReason(false)

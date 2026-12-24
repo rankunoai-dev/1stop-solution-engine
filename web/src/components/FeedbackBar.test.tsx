@@ -25,7 +25,7 @@ describe('FeedbackBar', () => {
     render(<FeedbackBar messageId="msg-1" conversationId="conv-1" />)
     fireEvent.click(screen.getByLabelText('Thumbs up'))
     await waitFor(() => {
-      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 1)
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 'msg-1', 1)
     })
   })
 
@@ -35,7 +35,7 @@ describe('FeedbackBar', () => {
     expect(screen.getByLabelText('Feedback reason')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => {
-      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', -1)
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 'msg-1', -1)
     })
   })
 
@@ -47,7 +47,7 @@ describe('FeedbackBar', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => {
-      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', -1, 'Outdated deploy steps')
+      expect(api.submitFeedback).toHaveBeenCalledWith('conv-1', 'msg-1', -1, 'Outdated deploy steps')
     })
   })
 

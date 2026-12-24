@@ -103,7 +103,9 @@ describe('ChatPage StrictMode, New Chat, and History', () => {
           abstained: false,
           cache_hit: false,
           created_at: '2026-12-20T10:00:01Z',
-          citations: [],
+          citations: [
+            { label: 1, chunk_id: 'c1', tool: 'rae', title: 'Deploy guide', path: 'docs/deploy.md' },
+          ],
         },
       ],
     })
@@ -164,6 +166,14 @@ describe('ChatPage StrictMode, New Chat, and History', () => {
     await waitFor(() => {
       expect(screen.getByText('Old question')).toBeInTheDocument()
       expect(screen.getByText('Old answer')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /1 source/i }))
+    expect(screen.getByText('Deploy guide')).toBeInTheDocument()
+
+    const feedback = vi.spyOn(client.api, 'submitFeedback').mockResolvedValue({ ok: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbs up' }))
+    await waitFor(() => {
+      expect(feedback).toHaveBeenCalledWith('conv-old', 'old-a', 1)
     })
   })
 })
