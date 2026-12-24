@@ -17,8 +17,10 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
@@ -51,8 +53,11 @@ from src.modules.assistant.events import (
 from src.modules.platform.settings import LLMProvider, OneStopSettings, get_onestop_settings
 from src.modules.platform.spend import CapExceededError, PersistedSpendGuard
 from src.modules.platform.tables import (
+    t_chunks,
     t_citations,
     t_conversations,
+    t_document_versions,
+    t_documents,
     t_messages,
     t_spaces,
     t_tools,
@@ -76,6 +81,20 @@ MAX_OUTPUT_TOKENS: int = 600
 TEMPERATURE: float = 0.2
 
 _PROMPTS_DIR = Path(__file__).parent / "prompts"
+
+
+@dataclass(frozen=True)
+class _CachedChunk:
+    """Source details re-loaded for an answer served from the cache."""
+
+    label: int
+    chunk_id: uuid.UUID
+    tool: str
+    title: str
+    path: str
+    heading_path: list[str]
+    doc_date: str | None
+
 
 # Module-level embedder; lazily initialised on first request.
 _embedder: FastEmbedLocal | None = None
@@ -236,6 +255,53 @@ async def _load_tool_names(
     return {uuid.UUID(str(row.id)): str(row.name) for row in result}
 
 
+_PROMPT_TAG_RE = re.compile(r"<(?=\s*/?\s*(?:doc|question)\b)", re.IGNORECASE)
+
+
+def _neutralise_prompt_tags(text: str) -> str:
+    """Escape only the tags that delimit the prompt, leaving other markup readable.
+
+    Escaping every ``<`` would turn code samples into ``&lt;`` for the model.
+    """
+    return _PROMPT_TAG_RE.sub("&lt;", text)
+
+
+async def _load_cached_context(
+    conn: AsyncConnection, chunk_ids: list[uuid.UUID]
+) -> list[_CachedChunk]:
+    """Load source details for a cached answer, in ``[n]`` label order."""
+    if not chunk_ids:
+        return []
+    result = await conn.execute(
+        sa.select(
+            t_chunks.c.id,
+            t_chunks.c.heading_path,
+            t_chunks.c.doc_date,
+            t_tools.c.name,
+            t_documents.c.title,
+            t_documents.c.path,
+        )
+        .join(t_document_versions, t_document_versions.c.id == t_chunks.c.document_version_id)
+        .join(t_documents, t_documents.c.id == t_document_versions.c.document_id)
+        .join(t_tools, t_tools.c.id == t_chunks.c.tool_id)
+        .where(t_chunks.c.id.in_(chunk_ids))
+    )
+    rows = {uuid.UUID(str(row["id"])): row for row in result.mappings().fetchall()}
+    return [
+        _CachedChunk(
+            label=label,
+            chunk_id=cid,
+            tool=str(rows[cid]["name"]),
+            title=str(rows[cid]["title"] or ""),
+            path=str(rows[cid]["path"]),
+            heading_path=list(rows[cid]["heading_path"] or []),
+            doc_date=str(rows[cid]["doc_date"]) if rows[cid]["doc_date"] else None,
+        )
+        for label, cid in enumerate(chunk_ids, start=1)
+        if cid in rows
+    ]
+
+
 def _build_doc_user_message(
     chunks: list[ScoredChunk],
     tool_names: dict[uuid.UUID, str],
@@ -266,13 +332,14 @@ def _build_doc_user_message(
         section = html.escape(
             " > ".join(chunk.heading_path) if chunk.heading_path else "", quote=True
         )
-        # Escape angle brackets in untrusted doc text so </doc>/<question> cannot break out.
-        safe_text = html.escape(chunk.text, quote=False)
+        # Neutralise only our own delimiters so untrusted text cannot break out of
+        # <doc>/<question> while code samples stay readable for the model.
+        safe_text = _neutralise_prompt_tags(chunk.text)
         parts.append(
             f'<doc id="{i}" tool="{tool_name}" path="{path_attr}"'
             f' section="{section}"{date_attr}>\n{safe_text}\n</doc>'
         )
-    safe_question = html.escape(question, quote=False)
+    safe_question = _neutralise_prompt_tags(question)
     parts.append(f"<question>{safe_question}</question>")
     return "\n\n".join(parts)
 
@@ -310,7 +377,7 @@ async def _persist_turn(
     input_tokens: int,
     output_tokens: int,
     cost: Decimal,
-    cited_chunks: list[ScoredChunk],
+    cited_chunks: Sequence[ScoredChunk | _CachedChunk],
     cited_labels: list[int] | None = None,
 ) -> uuid.UUID:
     """Persist both messages for a turn and their citations.
@@ -454,18 +521,50 @@ async def answer_stream(
         use_cache = conversation_id_in is None
         cached = await cache_lookup(conn, cache_key) if use_cache else None
         if cached is not None:
-            yield encode_sse(TokenEvent(text=cached, conversation_id=conversation_id_str))
+            cached_context = await _load_cached_context(conn, cached.chunk_ids)
+            yield encode_sse(
+                SourcesEvent(
+                    items=[
+                        SourceItem(
+                            label=c.label,
+                            tool=c.tool,
+                            title=c.title,
+                            path=c.path,
+                            doc_date=c.doc_date,
+                        )
+                        for c in cached_context
+                    ],
+                    conversation_id=conversation_id_str,
+                )
+            )
+            yield encode_sse(TokenEvent(text=cached.answer, conversation_id=conversation_id_str))
+            cited_in_answer = set(parse_citation_labels(cached.answer))
+            cited_cached = [c for c in cached_context if c.label in cited_in_answer]
+            for c in cited_cached:
+                yield encode_sse(
+                    CitationEvent(
+                        label=c.label,
+                        chunk_id=str(c.chunk_id),
+                        tool=c.tool,
+                        title=c.title,
+                        path=c.path,
+                        heading_path=c.heading_path,
+                        doc_date=c.doc_date,
+                        conversation_id=conversation_id_str,
+                    )
+                )
             assistant_msg_id = await _persist_turn(
                 conn,
                 conversation_uuid,
                 message,
-                cached,
+                cached.answer,
                 abstained=False,
                 cache_hit=True,
                 input_tokens=0,
                 output_tokens=0,
                 cost=Decimal("0"),
-                cited_chunks=[],
+                cited_chunks=cited_cached,
+                cited_labels=[c.label for c in cited_cached],
             )
             if release_lock_before_stream:
                 await conn.commit()
@@ -579,6 +678,20 @@ async def answer_stream(
 
             try:
                 await guard.reserve(conn, cost_est)
+                # Record the worst-case cost before the lock is released, so parallel
+                # questions see it and a closed browser tab still leaves the spend on
+                # the books.  Settled to the real cost when the stream ends.
+                call_id = await guard.record(
+                    conn,
+                    purpose="answer",
+                    provider=str(settings.llm_provider),
+                    model=settings.llm_model or "llama3.2",
+                    input_tokens=0,
+                    output_tokens=0,
+                    cost=cost_est,
+                    conversation_id=conversation_uuid,
+                    session_id=session_id,
+                )
             except CapExceededError as exc:
                 if release_lock_before_stream:
                     await conn.commit()
@@ -647,16 +760,12 @@ async def answer_stream(
 
                 usage = await provider.get_usage()
 
-                await guard.record(
+                await guard.settle(
                     conn,
-                    purpose="answer",
-                    provider=str(settings.llm_provider),
-                    model=settings.llm_model or "llama3.2",
+                    call_id,
                     input_tokens=usage.input_tokens,
                     output_tokens=usage.output_tokens,
                     cost=usage.cost_usd,
-                    conversation_id=conversation_uuid,
-                    session_id=session_id,
                 )
 
             except Exception as exc:
@@ -664,17 +773,13 @@ async def answer_stream(
                     "Error during LLM streaming for conversation %s", conversation_id_str
                 )
                 try:
-                    await guard.record(
+                    await guard.settle(
                         conn,
-                        purpose="answer",
-                        provider=str(settings.llm_provider),
-                        model=settings.llm_model or "llama3.2",
+                        call_id,
                         input_tokens=0,
                         output_tokens=0,
                         cost=Decimal("0"),
-                        status="failed",
-                        conversation_id=conversation_uuid,
-                        session_id=session_id,
+                        status="error",
                         error=str(exc)[:500],
                     )
                     if release_lock_before_stream:
@@ -714,13 +819,16 @@ async def answer_stream(
                 cited_labels=sorted_valid_labels,
             )
 
-            if use_cache and not history and not abstained and valid_labels:
+            # The cache key does not record who asked, so an answer that saw any
+            # restricted chunk (cited or not) must never be cached.
+            has_restricted = any(c.restricted for c in context_chunks)
+            if use_cache and not history and not abstained and valid_labels and not has_restricted:
                 await cache_write(
                     conn,
                     space_id,
                     cache_key,
                     final_text,
-                    [c.chunk_id for c in cited_chunks],
+                    [c.chunk_id for c in context_chunks],
                 )
 
             if release_lock_before_stream:

@@ -142,8 +142,14 @@ class TestBuildDocUserMessage:
         assert msg.count("</doc>") == 1
         assert msg.count("<question>") == 1
         assert 'evil="1"' not in msg
-        assert "&lt;/doc&gt;" in msg
-        assert "&lt;/question&gt;" in msg
+        assert "&lt;/doc>" in msg
+        assert "&lt;/question>" in msg
+
+    def test_code_in_documents_stays_readable(self) -> None:
+        chunk = _make_scored_chunk(text="if a < b: return List<String>  # <div>&amp;</div>")
+        msg = _build_doc_user_message([chunk], {}, "what is a<b?")
+        assert "if a < b: return List<String>  # <div>&amp;</div>" in msg
+        assert "what is a<b?" in msg
 
 
 # ---------------------------------------------------------------------------
@@ -256,9 +262,10 @@ class TestLowScoreAbstains:
         space_result = MagicMock()
         space_result.scalar_one_or_none.return_value = space_id
         conv_row = MagicMock()
-        conv_row.scalar_one_or_none.return_value = None  # no existing conversation
+        conv_row.scalar_one_or_none.return_value = None
+        conv_row.mappings.return_value.fetchone.return_value = None  # no existing conversation
         cache_miss = MagicMock()
-        cache_miss.scalar_one_or_none.return_value = None
+        cache_miss.mappings.return_value.fetchone.return_value = None
         tool_result = MagicMock()
         tool_result.__iter__ = lambda s: iter([])
         tool_result.mappings.return_value.fetchall.return_value = []
@@ -321,8 +328,9 @@ class TestCitationsMappedToChunks:
         space_result.scalar_one_or_none.return_value = space_id
         conv_result = MagicMock()
         conv_result.scalar_one_or_none.return_value = None
+        conv_result.mappings.return_value.fetchone.return_value = None
         cache_result = MagicMock()
-        cache_result.scalar_one_or_none.return_value = None
+        cache_result.mappings.return_value.fetchone.return_value = None
         tool_result = MagicMock()
         tool_result.__iter__ = lambda s: iter([])
         tool_result.mappings.return_value.fetchall.return_value = []
@@ -346,7 +354,8 @@ class TestCitationsMappedToChunks:
             kill_switch,  # kill switch
             day_total,  # day total
             month_total,  # month total
-            MagicMock(),  # guard.record
+            MagicMock(),  # guard.record (estimate)
+            MagicMock(),  # guard.settle (actual)
             MagicMock(),  # user message insert
             MagicMock(),  # assistant message insert
             MagicMock(),  # citation insert
@@ -408,9 +417,13 @@ class TestCacheHitCostsZero:
         space_result.scalar_one_or_none.return_value = space_id
         conv_result = MagicMock()
         conv_result.scalar_one_or_none.return_value = None
+        conv_result.mappings.return_value.fetchone.return_value = None
         # Cache HIT
         cache_hit_result = MagicMock()
-        cache_hit_result.scalar_one_or_none.return_value = "Cached answer text."
+        cache_hit_result.mappings.return_value.fetchone.return_value = {
+            "answer": "Cached answer text.",
+            "chunk_ids": [],
+        }
 
         mock_conn.execute.side_effect = [
             MagicMock(),  # _get_or_create_conversation insert
@@ -454,8 +467,9 @@ class TestCapReachedEvent:
         space_result.scalar_one_or_none.return_value = space_id
         conv_result = MagicMock()
         conv_result.scalar_one_or_none.return_value = None
+        conv_result.mappings.return_value.fetchone.return_value = None
         cache_result = MagicMock()
-        cache_result.scalar_one_or_none.return_value = None
+        cache_result.mappings.return_value.fetchone.return_value = None
         tool_result = MagicMock()
         tool_result.__iter__ = lambda s: iter([])
         tool_result.mappings.return_value.fetchall.return_value = []
@@ -520,7 +534,12 @@ class TestChatRagHardening:
         mock_conn = AsyncMock()
         mock_conn.execute.return_value = MagicMock(
             scalar_one_or_none=MagicMock(return_value=None),
-            mappings=MagicMock(return_value=MagicMock(fetchall=MagicMock(return_value=[]))),
+            mappings=MagicMock(
+                return_value=MagicMock(
+                    fetchall=MagicMock(return_value=[]),
+                    fetchone=MagicMock(return_value=None),
+                )
+            ),
         )
 
         async def _boom_stream(messages, *, max_tokens, temperature):  # type: ignore[no-untyped-def]
@@ -534,7 +553,8 @@ class TestChatRagHardening:
 
         guard_mock = MagicMock()
         guard_mock.reserve = AsyncMock()
-        guard_mock.record = AsyncMock()
+        guard_mock.record = AsyncMock(return_value=uuid.uuid4())
+        guard_mock.settle = AsyncMock()
 
         embed_mock = MagicMock()
         embed_mock.embed.return_value = [[0.1] * 384]
@@ -555,7 +575,8 @@ class TestChatRagHardening:
 
         assert events[-1]["type"] == "error"
         guard_mock.record.assert_awaited_once()
-        assert guard_mock.record.call_args.kwargs["status"] == "failed"
+        guard_mock.settle.assert_awaited_once()
+        assert guard_mock.settle.call_args.kwargs["status"] == "error"
         fake_provider.aclose.assert_awaited_once()
 
     async def test_release_lock_before_stream_commits_before_streaming(self) -> None:
@@ -568,7 +589,12 @@ class TestChatRagHardening:
         mock_conn = AsyncMock()
         mock_conn.execute.return_value = MagicMock(
             scalar_one_or_none=MagicMock(return_value=None),
-            mappings=MagicMock(return_value=MagicMock(fetchall=MagicMock(return_value=[]))),
+            mappings=MagicMock(
+                return_value=MagicMock(
+                    fetchall=MagicMock(return_value=[]),
+                    fetchone=MagicMock(return_value=None),
+                )
+            ),
         )
         events_order: list[str] = []
 
@@ -591,7 +617,8 @@ class TestChatRagHardening:
 
         guard_mock = MagicMock()
         guard_mock.reserve = AsyncMock()
-        guard_mock.record = AsyncMock()
+        guard_mock.record = AsyncMock(return_value=uuid.uuid4())
+        guard_mock.settle = AsyncMock()
 
         embed_mock = MagicMock()
         embed_mock.embed.return_value = [[0.1] * 384]
@@ -636,7 +663,12 @@ class TestChatRagHardening:
         mock_conn = AsyncMock()
         mock_conn.execute.return_value = MagicMock(
             scalar_one_or_none=MagicMock(return_value=conv_id),
-            mappings=MagicMock(return_value=MagicMock(fetchall=MagicMock(return_value=[]))),
+            mappings=MagicMock(
+                return_value=MagicMock(
+                    fetchall=MagicMock(return_value=[]),
+                    fetchone=MagicMock(return_value=None),
+                )
+            ),
         )
         embed_mock = MagicMock()
         embed_mock.embed.return_value = [[0.1] * 384]

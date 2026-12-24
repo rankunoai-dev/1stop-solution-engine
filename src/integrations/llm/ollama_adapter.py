@@ -33,6 +33,12 @@ from src.integrations.llm.pricing import cost_usd
 
 __all__ = ["OllamaAdapter"]
 
+# Ollama loads the model on the first request, which can take a minute or more,
+# so the first line gets a longer limit than the ones after it.
+_FIRST_TOKEN_TIMEOUT_S = 120
+_NEXT_TOKEN_TIMEOUT_S = 10
+_TOTAL_TIMEOUT_S = 300
+
 
 class OllamaAdapter:
     """LLMProvider that streams from a local Ollama instance via NDJSON.
@@ -70,7 +76,8 @@ class OllamaAdapter:
             default=(0, 0),
         )
         self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(30.0, connect=10.0)  # BP-01: Connection timeout
+            # BP-01: Connection timeout; reads are bounded per line in stream().
+            timeout=httpx.Timeout(30.0, connect=10.0, read=_FIRST_TOKEN_TIMEOUT_S)
         )
 
     async def aclose(self) -> None:
@@ -149,8 +156,8 @@ class OllamaAdapter:
         url = f"{self._base_url}/api/chat"
 
         try:
-            # BP-01: Wrap stream in asyncio timeout (35s total)
-            async with asyncio.timeout(35):
+            # BP-01: Bound the whole stream
+            async with asyncio.timeout(_TOTAL_TIMEOUT_S):
                 async with self._client.stream("POST", url, json=payload) as response:
                     try:
                         response.raise_for_status()
@@ -159,18 +166,21 @@ class OllamaAdapter:
 
                     # BP-06: enforce a real per-line timeout while awaiting each token
                     # so a silent mid-stream hang aborts after 10s instead of waiting
-                    # for the full 35s outer timeout.
+                    # for the full outer timeout.  The first line may wait for the
+                    # model to load.
                     line_iter = response.aiter_lines().__aiter__()
+                    line_timeout = _FIRST_TOKEN_TIMEOUT_S
                     while True:
                         try:
-                            async with asyncio.timeout(10):
+                            async with asyncio.timeout(line_timeout):
                                 line = await anext(line_iter)
                         except StopAsyncIteration:
                             break
                         except TimeoutError as exc:
-                            msg = "No token received for 10s; stream timeout"
+                            msg = f"No token received for {line_timeout}s; stream timeout"
                             raise IntegrationError("ollama", msg) from exc
 
+                        line_timeout = _NEXT_TOKEN_TIMEOUT_S
                         if not line:
                             continue
 

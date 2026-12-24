@@ -12,15 +12,22 @@ import hashlib
 import json
 import re
 import uuid
+from dataclasses import dataclass
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.modules.platform.tables import t_answer_cache
+from src.modules.platform.tables import (
+    t_answer_cache,
+    t_chunks,
+    t_document_versions,
+    t_documents,
+)
 
 __all__ = [
     "CACHE_TTL_HOURS",
+    "CachedAnswer",
     "build_cache_key",
     "cache_lookup",
     "cache_write",
@@ -62,27 +69,62 @@ def build_cache_key(
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-async def cache_lookup(conn: AsyncConnection, cache_key: str) -> str | None:
-    """Return cached answer text if a valid (non-expired, non-invalidated) entry exists.
+@dataclass(frozen=True)
+class CachedAnswer:
+    """A cached answer plus the context chunks it was built from, in label order."""
+
+    answer: str
+    chunk_ids: list[uuid.UUID]
+
+
+async def cache_lookup(conn: AsyncConnection, cache_key: str) -> CachedAnswer | None:
+    """Return the cached answer if a valid (non-expired, non-invalidated) entry exists.
+
+    An entry is treated as a miss when any chunk it was built from has since
+    become restricted, been retired, or belongs to a deleted document, so a
+    cached answer can never show content the caller could no longer search.
 
     Args:
         conn: Active async database connection.
         cache_key: Key built by :func:`build_cache_key`.
 
     Returns:
-        The cached answer string, or ``None`` on a miss.
+        The cached answer, or ``None`` on a miss.
     """
     result = await conn.execute(
-        sa.select(t_answer_cache.c.answer)
+        sa.select(t_answer_cache.c.answer, t_answer_cache.c.chunk_ids)
         .where(
             t_answer_cache.c.cache_key == cache_key,
             t_answer_cache.c.invalidated_at.is_(None),
             t_answer_cache.c.expires_at > sa.text("now()"),
+            ~sa.exists(
+                sa.select(t_chunks.c.id)
+                .join(
+                    t_document_versions,
+                    t_document_versions.c.id == t_chunks.c.document_version_id,
+                )
+                .join(t_documents, t_documents.c.id == t_document_versions.c.document_id)
+                .where(
+                    t_chunks.c.id == sa.any_(t_answer_cache.c.chunk_ids),
+                    sa.or_(
+                        t_chunks.c.restricted.is_(True),
+                        t_chunks.c.is_active.is_(False),
+                        t_documents.c.restricted.is_(True),
+                        t_documents.c.is_deleted.is_(True),
+                    ),
+                )
+                .correlate(t_answer_cache)
+            ),
         )
         .limit(1)
     )
-    row = result.scalar_one_or_none()
-    return str(row) if row is not None else None
+    row = result.mappings().fetchone()
+    if row is None:
+        return None
+    return CachedAnswer(
+        answer=str(row["answer"]),
+        chunk_ids=[uuid.UUID(str(c)) for c in row["chunk_ids"]],
+    )
 
 
 async def cache_write(
@@ -92,28 +134,41 @@ async def cache_write(
     answer: str,
     chunk_ids: list[uuid.UUID],
 ) -> None:
-    """Insert a new cache entry with a ``CACHE_TTL_HOURS`` TTL.
+    """Store an answer with a ``CACHE_TTL_HOURS`` TTL.
 
-    Silently skips insertion if a row with the same ``cache_key`` already
-    exists (ON CONFLICT DO NOTHING).
+    A live entry for the same key is kept.  An expired or invalidated entry is
+    replaced; otherwise its row would block the question from being cached again.
+
+    Callers must not pass answers built from restricted chunks: the key does
+    not record who asked.
 
     Args:
         conn: Active async database connection.
         space_id: UUID of the knowledge space.
         cache_key: Key built by :func:`build_cache_key`.
         answer: The answer text to cache.
-        chunk_ids: List of chunk UUIDs that contributed to this answer.
+        chunk_ids: Context chunk UUIDs in label order (``[n]`` is item ``n - 1``).
     """
-    stmt = (
-        postgresql.insert(t_answer_cache)
-        .values(
-            space_id=space_id,
-            cache_key=cache_key,
-            answer=answer,
-            chunk_ids=chunk_ids,
-            expires_at=sa.text(f"now() + interval '{CACHE_TTL_HOURS} hours'"),
-        )
-        .on_conflict_do_nothing(index_elements=["cache_key"])
+    ins = postgresql.insert(t_answer_cache).values(
+        space_id=space_id,
+        cache_key=cache_key,
+        answer=answer,
+        chunk_ids=chunk_ids,
+        expires_at=sa.text(f"now() + interval '{CACHE_TTL_HOURS} hours'"),
+    )
+    stmt = ins.on_conflict_do_update(
+        index_elements=["cache_key"],
+        set_={
+            "answer": ins.excluded.answer,
+            "chunk_ids": ins.excluded.chunk_ids,
+            "expires_at": ins.excluded.expires_at,
+            "created_at": sa.text("now()"),
+            "invalidated_at": None,
+        },
+        where=sa.or_(
+            t_answer_cache.c.invalidated_at.is_not(None),
+            t_answer_cache.c.expires_at <= sa.text("now()"),
+        ),
     )
     await conn.execute(stmt)
 

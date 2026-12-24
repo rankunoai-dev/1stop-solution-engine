@@ -32,17 +32,21 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.modules.api.deps import current_user, get_db_conn
+from src.modules.api.deps import current_user, get_db_conn, streaming_user
 from src.modules.assistant.answer import answer_stream
 from src.modules.platform.auth import UserRow
 from src.modules.platform.db import get_engine
 from src.modules.platform.rate_limit import check_and_increment
 from src.modules.platform.tables import (
+    t_chunks,
     t_citations,
     t_conversations,
+    t_document_versions,
+    t_documents,
     t_feedback,
     t_messages,
     t_sessions,
+    t_tools,
 )
 
 __all__ = ["router_chat", "router_conversations"]
@@ -73,6 +77,9 @@ class FeedbackRequest(BaseModel):
 
     rating: int = Field(..., description="Must be -1 or 1")
     reason: str | None = None
+    message_id: uuid.UUID | None = Field(
+        default=None, description="Answer being rated; defaults to the latest one"
+    )
 
     @property
     def validated_rating(self) -> int:
@@ -92,7 +99,7 @@ class FeedbackRequest(BaseModel):
 async def chat(
     request: ChatRequest,
     http_request: Request,
-    user: UserRow = Depends(current_user),
+    user: UserRow = Depends(streaming_user),
 ) -> StreamingResponse:
     """Stream an LLM answer for *message* as Server-Sent Events.
 
@@ -270,7 +277,19 @@ async def get_conversation(
                 t_citations.c.message_id,
                 t_citations.c.chunk_id,
                 t_citations.c.citation_index,
+                t_tools.c.name.label("tool"),
+                t_documents.c.title,
+                t_documents.c.path,
+                t_chunks.c.heading_path,
+                t_chunks.c.doc_date,
             )
+            .join(t_chunks, t_chunks.c.id == t_citations.c.chunk_id)
+            .join(
+                t_document_versions,
+                t_document_versions.c.id == t_chunks.c.document_version_id,
+            )
+            .join(t_documents, t_documents.c.id == t_document_versions.c.document_id)
+            .join(t_tools, t_tools.c.id == t_chunks.c.tool_id)
             .where(t_citations.c.message_id.in_(msg_ids))
             .order_by(t_citations.c.citation_index.asc())
         )
@@ -280,6 +299,11 @@ async def get_conversation(
                 {
                     "label": cit_row["citation_index"],
                     "chunk_id": str(cit_row["chunk_id"]),
+                    "tool": cit_row["tool"],
+                    "title": cit_row["title"] or "",
+                    "path": cit_row["path"],
+                    "heading_path": list(cit_row["heading_path"] or []),
+                    "doc_date": str(cit_row["doc_date"]) if cit_row["doc_date"] else None,
                 }
             )
 
@@ -317,7 +341,8 @@ async def submit_feedback(
 ) -> dict[str, object]:
     """Submit thumbs-up / thumbs-down feedback for a conversation.
 
-    Feedback is stored against the last assistant message in the conversation.
+    Feedback is stored against ``message_id`` when given, otherwise against the
+    last assistant message in the conversation.
     Returns 404 if the conversation is not owned by the user; 409 if feedback
     was already submitted.
 
@@ -349,16 +374,14 @@ async def submit_feedback(
     if conv_result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    # Find the last assistant message
-    msg_result = await conn.execute(
-        sa.select(t_messages.c.id)
-        .where(
-            t_messages.c.conversation_id == conversation_id,
-            t_messages.c.role == "assistant",
-        )
-        .order_by(t_messages.c.created_at.desc())
-        .limit(1)
+    # Find the rated message: the one named in the body, else the latest answer.
+    msg_query = sa.select(t_messages.c.id).where(
+        t_messages.c.conversation_id == conversation_id,
+        t_messages.c.role == "assistant",
     )
+    if request.message_id is not None:
+        msg_query = msg_query.where(t_messages.c.id == request.message_id)
+    msg_result = await conn.execute(msg_query.order_by(t_messages.c.created_at.desc()).limit(1))
     msg_id = msg_result.scalar_one_or_none()
     if msg_id is None:
         raise HTTPException(status_code=404, detail="No assistant message in this conversation")

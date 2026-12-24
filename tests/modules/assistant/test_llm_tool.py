@@ -237,7 +237,7 @@ class TestIntegrationError:
             await tool.execute(AnswerRequest(messages=_MESSAGES), conn)
         guard.record.assert_awaited_once()
         call_kwargs = guard.record.call_args.kwargs
-        assert call_kwargs["status"] == "failed"
+        assert call_kwargs["status"] == "error"
 
     async def test_record_called_with_zero_cost_on_integration_error(self):
         err = IntegrationError("ollama", "timeout")

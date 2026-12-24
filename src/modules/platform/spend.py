@@ -215,6 +215,44 @@ class PersistedSpendGuard:
         )
         return row_id
 
+    async def settle(
+        self,
+        conn: AsyncConnection,
+        call_id: uuid.UUID,
+        *,
+        input_tokens: int,
+        output_tokens: int,
+        cost: Decimal,
+        status: str = "ok",
+        error: str | None = None,
+    ) -> None:
+        """Replace the estimate stored by ``record`` with the final figures.
+
+        For long calls: ``record`` the estimated cost in the same transaction as
+        ``reserve``, commit to release the lock, then ``settle`` afterwards.  If
+        the caller never gets there, the estimate stays and the cap still holds.
+
+        Args:
+            conn: Open ``AsyncConnection`` inside an active transaction.
+            call_id: Id returned by ``record``.
+            input_tokens: Prompt tokens consumed.
+            output_tokens: Completion tokens generated.
+            cost: Actual cost in USD.
+            status: ``"ok"`` or ``"error"`` (the values ``llm_calls`` accepts).
+            error: Error message when ``status="error"``.
+        """
+        await conn.execute(
+            sa.update(t_llm_calls)
+            .where(t_llm_calls.c.id == call_id)
+            .values(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cost_usd=cost,
+                status=status,
+                error=error,
+            )
+        )
+
     async def status(self, conn: AsyncConnection) -> SpendStatus:
         """Return current day/month totals and cap values.
 

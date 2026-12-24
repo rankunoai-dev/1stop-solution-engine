@@ -168,7 +168,7 @@ class DraftCardTool:
                     input_tokens=0,
                     output_tokens=0,
                     cost=Decimal("0"),
-                    status="failed",
+                    status="error",
                 )
                 raise ValueError(
                     f"LLM failed to produce valid card JSON after 2 attempts: {second_err}"
