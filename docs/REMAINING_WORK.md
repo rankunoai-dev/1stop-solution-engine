@@ -12,11 +12,9 @@ This document lists what is not built, not connected, not good enough yet, or no
 
 | # | Item | Why it matters | Section |
 | --- | --- | --- | --- |
-| 1 | Sending a real login email has never been tested | Nobody can log in without it | 5 |
-| 2 | The Google Drive import has never run against the real sheet | The tool list cannot be trusted to update itself yet | 2.1 |
-| 3 | Private GitHub repositories are untested | Company repositories are usually private | 2.2 |
-| 4 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
-| 5 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
+| 1 | The Google Drive import has never run against the real sheet | The tool list cannot be trusted to update itself yet | 2.1 |
+| 2 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
+| 3 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
 
 ## 2. Google Drive and GitHub
 
@@ -32,11 +30,10 @@ This document lists what is not built, not connected, not good enough yet, or no
 
 ### 2.2 GitHub
 
-**What works.** A public repository was synced for real, without a token. New, changed and deleted files are recognised.
+**What works.** A public repository was synced for real without a token, and a private one with a token. If the token cannot see a repository, the sync fails with "not found" and the stored documents stay. New, changed and deleted files are recognised.
 
 **What is missing**
 - **Changing or removing a source.** The Sources page can add and sync repositories, but not edit or remove them.
-- **Private repositories.** The code for a token is there, but it was never tried with a real token and a private repository.
 - **Updates.** Syncs run once a week or on request. A push to GitHub does not start one.
 - **Request limit.** Without a token, GitHub allows 60 requests an hour, about one per file.
 - **Large repositories.** Files over 1 MB are skipped. After 20 MB in total, counting images too, the remaining files are left out with only a log message. If those files were indexed before, they are treated as deleted.
@@ -79,12 +76,12 @@ A test of the running app covered 42 questions and actions on two small public r
 
 | Item | What was checked instead |
 | --- | --- |
-| Sending a real email (login codes and alerts) | The sending code, with a stand-in mail server. In the live test, codes were read from the database. |
+| Email from RankUno's own address | A login code and a spending alert were sent through a personal Gmail account. |
 | Answers from Anthropic | The request reached the service, but the account had no credit. Anthropic gives that error for faulty requests too, so it proves only that the key and address work. The request format matches Anthropic's documentation. |
 | Google Drive | A stand-in for Google Drive |
 | Railway, and the Supabase connection pooler | Docker on a laptop, with its own Postgres |
 | Load with a real AI model or on the real server | 100 users at once on a laptop, with a stand-in AI model |
-| Large repositories | The largest real sync had 4 documents. |
+| Large repositories | The largest real sync had 16 documents (141 sections) and took 14 seconds. |
 | Hiding restricted documents from staff in the running app | Automated tests only |
 | Attempts to trick the AI through text in documents (prompt injection) | The text is escaped, and the security tests cover 18 small cases. None uses a real model. |
 | Answer quality on RankUno's own documents | Two small public repositories |

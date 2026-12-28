@@ -366,6 +366,8 @@ New Python packages: `openpyxl` and `cryptography`. There are no new database mi
 | Check | Result |
 | --- | --- |
 | Docker image, with a real sync and real Groq answers | Works |
+| Login code and spending alert through real Gmail | Sent |
+| Sync of a private repository with a token | Works |
 | Python tests without a database | 949 pass |
 | Python integration tests | 171 pass |
 | Web app tests | 65 pass |
