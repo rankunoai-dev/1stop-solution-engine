@@ -358,12 +358,15 @@ This branch starts from the combined branch and adds the best parts of the versi
 | Only five of the nine fields of a tool card could be edited. | All nine can be edited. | Tool cards in search |
 | With a tool chosen, at most two passages of its README were used. | A chosen tool with few documents can now fill the whole search result. | Answers with a tool filter |
 | Groq could not be used. | A Groq adapter was added. | `LLM_PROVIDER`, `GROQ_API_KEY` |
+| Groq's larger model sometimes writes a source as 【4】, so it was not linked. | The adapter turns it into `[4]`. | Sources under Groq answers |
+| When a provider's rate limit was used up, the chat only said "LLM streaming failed". | It says that the AI model is busy and how long to wait. | Groq, Anthropic and Gemini |
 
 New Python packages: `openpyxl` and `cryptography`. There are no new database migrations.
 
 | Check | Result |
 | --- | --- |
-| Python tests without a database | 940 pass |
+| Docker image, with a real sync and real Groq answers | Works |
+| Python tests without a database | 949 pass |
 | Python integration tests | 171 pass |
 | Web app tests | 65 pass |
 | Type checks, lint, layer rules and web build | Pass |

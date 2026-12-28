@@ -14,10 +14,9 @@ This document lists what is not built, not connected, not good enough yet, or no
 | --- | --- | --- | --- |
 | 1 | Sending a real login email has never been tested | Nobody can log in without it | 5 |
 | 2 | The Google Drive import has never run against the real sheet | The tool list cannot be trusted to update itself yet | 2.1 |
-| 3 | The Docker image of this branch has not been built | Two new Python packages were added | 5 |
-| 4 | Private GitHub repositories are untested | Company repositories are usually private | 2.2 |
-| 5 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
-| 6 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
+| 3 | Private GitHub repositories are untested | Company repositories are usually private | 2.2 |
+| 4 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
+| 5 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
 
 ## 2. Google Drive and GitHub
 
@@ -81,10 +80,8 @@ A test of the running app covered 42 questions and actions on two small public r
 | Item | What was checked instead |
 | --- | --- |
 | Sending a real email (login codes and alerts) | The sending code, with a stand-in mail server. In the live test, codes were read from the database. |
-| Answers from Anthropic | The request reached the service, but the account had no credit. |
-| Answers from Groq | Stand-in replies only. No real key was used. |
+| Answers from Anthropic | The request reached the service, but the account had no credit. Anthropic gives that error for faulty requests too, so it proves only that the key and address work. The request format matches Anthropic's documentation. |
 | Google Drive | A stand-in for Google Drive |
-| The Docker image of this branch | The app was started directly on a laptop, with a real database |
 | Railway, and the Supabase connection pooler | Docker on a laptop, with its own Postgres |
 | Load with a real AI model or on the real server | 100 users at once on a laptop, with a stand-in AI model |
 | Large repositories | The largest real sync had 4 documents. |
@@ -97,5 +94,6 @@ A test of the running app covered 42 questions and actions on two small public r
 
 - **Database connections.** The app opens at most 15. A chat no longer holds one while the AI writes, so this is not a limit on the number of open chats. If all 15 are busy, a request waits up to 30 seconds and then fails.
 - **One question at a time at the spending check.** Questions pass it one after another, so that the cap holds. The check is short, but it adds to the waiting time when many people ask at once.
+- **Groq's free plan.** It allows 8,000 tokens a minute for `openai/gpt-oss-120b`, about three questions for the whole team. After that, the chat asks the user to wait. Regular use needs a paid Groq plan or another provider.
 - **Jobs run one at a time.** Several repository syncs wait for each other. Emails have their own queue.
 - **After a crash,** an interrupted job starts again after up to 15 minutes. After a normal restart it starts again at once.
