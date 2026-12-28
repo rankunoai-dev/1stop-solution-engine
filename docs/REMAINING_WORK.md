@@ -79,6 +79,7 @@ A test of the running app covered 42 questions and actions on two small public r
 | Email from RankUno's own address | A login code and a spending alert were sent through a personal Gmail account. |
 | Answers from Anthropic | The request reached the service, but the account had no credit. Anthropic gives that error for faulty requests too, so it proves only that the key and address work. The request format matches Anthropic's documentation. |
 | Google Drive | A stand-in for Google Drive |
+| The new CI file on GitHub | The same checks, run on a laptop. The branch has not been pushed. |
 | Railway, and the Supabase connection pooler | Docker on a laptop, with its own Postgres |
 | Load with a real AI model or on the real server | 100 users at once on a laptop, with a stand-in AI model |
 | Large repositories | The largest real sync had 16 documents (141 sections) and took 14 seconds. |

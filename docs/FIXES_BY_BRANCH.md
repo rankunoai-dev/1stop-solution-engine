@@ -280,7 +280,7 @@ The pool size is unchanged: 5 connections, growing to 15 when busy. What changed
 
 ### 3.14 `fix-build-ci-docker`
 
-**Problem.** The web app did not compile, and CI did not notice. The Docker image was missing the prompt files. Running the database tests could empty the real database.
+**Problem.** The web app did not compile, and CI did not notice. The Docker image could not be built, because the install step ran before the README and the code were copied. Running the database tests could empty the real database.
 
 **How it was fixed**
 1. The type errors and broken web tests were fixed.
