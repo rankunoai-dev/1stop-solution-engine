@@ -51,11 +51,12 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Tool list import from a CSV upload, or from an Excel file or Google Sheet in Google Drive (the import from Drive is tested only with a stand-in); Sources page to add repositories and Drive folders and to start syncs | Dec 2026 |
 | Documents from a Google Drive folder: Google Docs and Markdown files are synced like a repository, with the same secret scan (tested with a real folder and one Markdown file) | Dec 2026 |
 | Chat: strict tool filter, wrong source numbers removed while the answer is typed, answers finished and saved after the page is closed, chat history, a clear message when the AI provider is busy | Dec 2026 |
+| Clickable citations: the numbers in an answer and the titles in its source list open the document on GitHub or in Google Drive; tool cards have no link; readers need their own access there | Dec 2026 |
 | Ratings change the search order; spending caps can be changed while the app runs (API only), with alerts by email | Dec 2026 |
 | Tool cards: all nine fields can be edited, published cards can be edited again and are searchable | Dec 2026 |
 | Docker image with the web app, the prompts and gitleaks; tested on a laptop, not yet on Railway | Dec 2026 |
 
-Test counts in the older rows are from the time of each slice. On 2026-12-28, 962 Python tests without a database, 172 database tests and 66 web tests pass.
+Test counts in the older rows are from the time of each slice. On 2026-12-28, 965 Python tests without a database, 173 database tests and 69 web tests pass.
 
 This section lists only what works (SDLC Step 8). The app runs in Docker on a laptop and is not deployed yet. What is missing or untested is in [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md).
 
@@ -78,7 +79,7 @@ Requires Python 3.11+.
 .\scripts\verify.ps1      # Step 7 gate; must pass before any slice is reported complete
 ```
 
-Configuration: copy `.env.example` to `.env`. After switching to a newer version, install the packages again, because some were added.
+Configuration: copy `.env.example` to `.env` and fill in the values marked REQUIRED. After switching to a newer version, install the packages again, because some were added, and run `alembic upgrade head`, because the database has a new column.
 
 ---
 

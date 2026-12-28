@@ -355,21 +355,25 @@ This branch starts from the combined branch and adds the best parts of the versi
 | The login cookie was not marked secure on HTTPS in development. | It is, whenever the visitor uses HTTPS. | Login |
 | Nothing downloaded the tool list from Google Drive. | A service account reads an Excel file or Google Sheet every week. | Tools, sources, weekly job |
 | Documents in Google Drive could not be searched. | A Drive folder can be linked to a tool on the Sources page. Its Google Docs and Markdown files are synced every week, like a repository. | Sources page, weekly job, secret scan |
+| Source numbers in an answer could not be clicked. | The address of every document is stored at each sync. The numbers and the source titles open it on GitHub or in Google Drive. | Migration `0005`, chat page, chat history |
 | There was no page to add tools and repositories. | The Sources page adds them, imports a CSV file and starts syncs. | Audit log |
 | Only five of the nine fields of a tool card could be edited. | All nine can be edited. | Tool cards in search |
 | With a tool chosen, at most two passages of its README were used. | A chosen tool with few documents can now fill the whole search result. | Answers with a tool filter |
 | Groq could not be used. | A Groq adapter was added. | `LLM_PROVIDER`, `GROQ_API_KEY` |
 | Groq's larger model sometimes writes a source as 【4】, so it was not linked. | The adapter turns it into `[4]`. | Sources under Groq answers |
+| Groq sometimes writes `the brand[4].` without a space, and the number was not counted as a source. | A number directly behind a word counts when the sentence or line ends there. Code such as `arr[1]` is still left alone. | Sources, chat history |
 | When a provider's rate limit was used up, the chat only said "LLM streaming failed". | It says that the AI model is busy and how long to wait. | Groq, Anthropic and Gemini |
 
-New Python packages: `openpyxl` and `cryptography`. There are no new database migrations.
+New Python packages: `openpyxl` and `cryptography`.
+
+New database migration: `0005` adds the column `documents.url`. The links appear after the next sync of each source, which reads every file once more but does not embed unchanged ones again.
 
 | Check | Result |
 | --- | --- |
 | Docker image, with a real sync and real Groq answers | Works |
 | Login code and spending alert through real Gmail | Sent |
 | Sync of a private repository with a token | Works |
-| Python tests without a database | 962 pass |
-| Python integration tests | 172 pass |
-| Web app tests | 66 pass |
+| Python tests without a database | 965 pass |
+| Python integration tests | 173 pass |
+| Web app tests | 69 pass |
 | Type checks, lint, layer rules and web build | Pass |
