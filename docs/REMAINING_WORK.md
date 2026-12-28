@@ -54,7 +54,7 @@ This document lists what is not built, not connected, not good enough yet, or no
 | Error reports to Sentry | `SENTRY_DSN` can be set, but no code uses it. |
 | Weekly database backup | Planned in `ARCHITECTURE.md`, but not built. |
 | Permanent deletion of documents | Deleted documents are hidden from search, but their text stays in the database. |
-| Last steps of the R1 plan | The security review document (`STEP5_R1.md`), the update of README and `ARCHITECTURE.md`, and the check of the R1 exit criteria are not done. |
+| Last steps of the R1 plan | The security review document (`STEP5_R1.md`), the update of `ARCHITECTURE.md`, and the check of the R1 exit criteria are not done. |
 | R2 features, such as the widget inside other tools | Not started. They were not part of this work. |
 
 ## 4. Chat quality

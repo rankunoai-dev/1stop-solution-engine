@@ -13,19 +13,19 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 
 | | |
 | :-- | :-- |
-| **SDLC step** | Gate G2 **approved 2026-10-01** ([ADR 0000](docs/adr/0000-architecture-approval.md)); Step 6 implementation of R0 in progress |
+| **SDLC step** | Gate G2 **approved 2026-10-01** ([ADR 0000](docs/adr/0000-architecture-approval.md)); Step 6 implementation of R1 in progress |
 | **Phase** | Architecture and R0/R1 plan drafted (2026-10-01). Investigation compressed by owner decision: remaining spikes run as early build slices. |
-| **Code** | Slices R0.1–R0.13 implemented and verified. |
+| **Code** | R0 and most of R1 are implemented. The fixes and additions of December 2026 are in [docs/FIXES_BY_BRANCH.md](docs/FIXES_BY_BRANCH.md), and the open items in [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md). |
 | **Approved architecture** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | **Approver** | AI Lead (all gates during testing) |
-| **Last updated** | 2026-10-02 (R0.13) |
+| **Last updated** | 2026-12-28 |
 
 ## What works today
 
 | Capability | Since |
 | :-- | :-- |
 | Development environment and the full quality gate (format, lint, dependency layers, strict types, tests with an 85% coverage floor) | R0.1 |
-| CI on GitHub Actions: the same gate plus a gitleaks secret scan of the full history | R0.1 |
+| CI on GitHub Actions: the same gate plus a gitleaks secret scan of the full history. Since December 2026 also type check, tests and build of the web app, and the database tests on a real Postgres | R0.1 |
 | Governed core from project-standards (`BaseTool` pipeline, deny-by-default guardrails, rate limiter, in-memory cost ledger, JSON logging, retries), 66 tests passing; deviations listed in [ADR 0001](docs/adr/0001-reuse-project-standards-core.md) | R0.2 |
 | Typed 1Stop settings (`OneStopSettings`): every variable in `.env.example`, comma-separated email lists, spend-cap sanity check, and production refuses to boot with any required value missing (all problems reported at once) | R0.3 |
 | Platform settings (`OneStopSettings` extending core Settings; typed env variables, secret masking with `SecretStr`, production boot refusal for missing secrets, spending cap bounds validation), 72 tests passing | R0.3 |
@@ -35,7 +35,7 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Async job queue (`jobs.py`), scheduler (`scheduler.py`), and worker loop (`worker.py`): `enqueue` with idempotency, `claim` using `FOR UPDATE SKIP LOCKED` with stale-lock recovery, `complete`/`fail` with exponential backoff and `dead` terminal state; `scheduler.tick` enqueues due schedules once per period; `WorkerLoop` dispatches to registered handlers; 177 tests, 94% coverage | R0.7 |
 | Email integration (`EmailMessage`, `GmailSMTPSender`) and idempotent mailer (`mailer.send`): STARTTLS on port 587 with app password; 3-attempt retry on `SMTPException`; Gmail hourly rate-limit check via `check_and_increment`; delivery tracked in `email_deliveries` with idempotency key (ON CONFLICT); `login_code` and `spend_alert` templates; `DeliveryError` persists failures to the DB; 205 tests, 95% coverage | R0.8 |
 | Authentication & user management (`src/modules/platform/auth.py`, `src/modules/api/`): 6-digit OTP login codes with SHA-256 hashing, atomic attempt-counter guard (max 5), server-side sessions (raw token in cookie, hash in DB), CSRF tokens (HMAC-SHA256 bound to session), `bootstrap_admin` idempotent seeding; FastAPI app factory with lifespan; `current_user`/`require_admin`/`verify_csrf` deps; auth routes (`/api/v1/auth/request-code`, `/verify-code`, `/logout`, `/me`) with per-email/per-IP rate limiting; admin user routes (`/api/v1/admin/users` GET/POST/PATCH) with last-admin and self-deactivation guards; migration 0002 adds nullable `session_id` FK to `llm_calls`; 229 unit tests, 87% coverage | R0.9 |
-| LLM provider abstraction (`LLMProvider` Protocol, `OllamaAdapter` streaming via NDJSON, `AnswerLLMTool` wired to the spend guard): providers swappable behind one interface; Ollama $0; paid providers (Haiku 4.5 / Gemini Flash) added in R1; 273 unit tests, 87% coverage | R0.10 |
+| LLM provider abstraction (`LLMProvider` Protocol, `OllamaAdapter` streaming via NDJSON, `AnswerLLMTool` wired to the spend guard): providers swappable behind one interface; Ollama $0; Anthropic, Gemini and Groq added in December 2026; 273 unit tests, 87% coverage | R0.10 |
 | SSE chat endpoint (`POST /api/v1/chat`) streams token events via `AnswerLLMTool`; admin spend routes (daily breakdown `GET /api/v1/admin/spend` + kill switch `POST /api/v1/admin/spend/kill-switch`); admin job queue routes (`GET /api/v1/admin/jobs`, `POST /api/v1/admin/jobs/{id}/retry`); `GET /health`; CORS middleware; global exception handler; CLI (`onestop serve|migrate|worker|sync-now`); pre-existing OllamaAdapter `validate_model` bug fixed (closed client); settings cache isolated in test fixture; 306 unit tests, 85.49% coverage | R0.11 |
 | React + Vite + TypeScript SPA (`web/`): Login (OTP two-step flow), Chat (SSE streaming token-by-token), Admin (Users table with create/deactivate/role-change, Spend with SVG bar chart and kill-switch toggle, Jobs with polling and retry); Vitest tests for SSE parser, auth flow and SSE hook; `npm run build` produces `dist/` | R0.12 |
 | `Dockerfile` (multi-stage Node→Python build), `railway.json` (deploy to Railway with migration-on-start), `docs/DEPLOY.md` (setup guide); FastAPI serves the SPA from `web/dist/` | R0.13 |
@@ -45,8 +45,18 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Retrieval evaluation harness: fixture corpus (3 tools, 8 documents); JSONL golden sets (10 catalog + 5 in-tool queries); `recall_at_k`, `mrr`, `ndcg_at_k`, `percentile` metric functions; `seed_corpus` + `run_eval_set` runner with dummy embeddings (`[0.001]×384`) for cost-free CI; `eval-gate` CI job (pgvector service container, recall@5 ≥ 0.6 regression gate); `python -m eval.run` CLI; 604 tests, 85% coverage | R1.10 |
 | Answer generation pipeline: 10-step SSE stream (cache → retrieve → abstain → spend guard → Ollama stream → `[n]` citation events → post-check → persist → cache write → done); versioned prompts `answer_v1.md` + `persona_web_v1.md`; SHA-256 answer cache with 24 h TTL and chunk-overlap invalidation; multi-turn history (last 6 messages); `POST /api/v1/chat`, `GET /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/feedback`; daily housekeeping job nullifies message content after 180 days; 666 tests, 85.33% coverage | R1.12 |
 | Web chat UI upgrade: ChatPage handles all SSE event types (sources, citation, abstain, cap_reached); SafeMarkdown renderer (no `dangerouslySetInnerHTML`, https-only links); SourcesPanel (collapsible per-message); FeedbackBar (thumbs up/down); tool-filter selector; multi-turn conversation threading; ToolsPage + ToolDetailPage; `GET /api/v1/tools`; 20 new Vitest tests; 670 Python tests, 85.42% coverage | R1.13 |
+| Login: the worker starts with the API and sends the codes; limits on wrong tries hold; people in `ALLOWED_EMAILS` get an account at first login; logins and admin changes are in the audit log | Dec 2026 |
+| Sync: reads eight files at a time and embeds all changes in one run; can be repeated; hides deleted documents; applies `restricted` marks; public repositories work without a token, private ones with `GITHUB_TOKEN` | Dec 2026 |
+| Secret scan of every document with gitleaks before it is stored; files with secrets go to quarantine; no scan, no sync | Dec 2026 |
+| Tool list import from a CSV upload, or from an Excel file or Google Sheet in Google Drive (Drive tested only with a stand-in); Sources page to add repositories and start syncs | Dec 2026 |
+| Chat: strict tool filter, wrong source numbers removed while the answer is typed, answers finished and saved after the page is closed, chat history, a clear message when the AI provider is busy | Dec 2026 |
+| Ratings change the search order; spending caps can be changed while the app runs (API only), with alerts by email | Dec 2026 |
+| Tool cards: all nine fields can be edited, published cards can be edited again and are searchable | Dec 2026 |
+| Docker image with the web app, the prompts and gitleaks; tested on a laptop, not yet on Railway | Dec 2026 |
 
-Nothing user-facing runs yet. This section lists only what works (SDLC Step 8).
+Test counts in the older rows are from the time of each slice. On 2026-12-28, 949 Python tests without a database, 171 database tests and 65 web tests pass.
+
+This section lists only what works (SDLC Step 8). The app runs in Docker on a laptop and is not deployed yet. What is missing or untested is in [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md).
 
 ## Emails
 
@@ -58,7 +68,7 @@ Nothing user-facing runs yet. This section lists only what works (SDLC Step 8).
 | Spending alert | All active admins | At 50, 80 and 95 percent of the daily or monthly limit | Works |
 | Weekly sync summary | Everyone in the organisation | After every weekly sync | **Planned, not built yet** |
 
-### Development setup (Windows)
+## Development setup (Windows)
 
 Requires Python 3.11+.
 
@@ -67,7 +77,7 @@ Requires Python 3.11+.
 .\scripts\verify.ps1      # Step 7 gate; must pass before any slice is reported complete
 ```
 
-Configuration: copy `.env.example` to `.env`.
+Configuration: copy `.env.example` to `.env`. After switching to a newer version, install the packages again, because some were added.
 
 ---
 
@@ -79,6 +89,9 @@ Configuration: copy `.env.example` to `.env`.
 | [INVESTIGATION_REPORT.md](INVESTIGATION_REPORT.md) | Findings F-01…F-23, an element-by-element review of v1, the candidate architecture, the in-tool assistant, and the minimum-cost design (§9.7). |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **The Step 2 blueprint:** components, data model, contracts, ingestion, hybrid search SQL, answer pipeline, SSE protocol, spend caps, auth, API, deployment. §16 lists the six choices needed at Gate G2. |
 | [docs/IMPLEMENTATION_PLAN_R0_R1.md](docs/IMPLEMENTATION_PLAN_R0_R1.md) | **The Step 4 plan:** 13 R0 slices and 15 R1 slices, file by file, with tests and exit criteria. |
+| [docs/FIXES_BY_BRANCH.md](docs/FIXES_BY_BRANCH.md) | Every fix of December 2026: the problem, the fix and what it affects. |
+| [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md) | What is not built, not connected or not tested yet. |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | Setup on Railway and Supabase, with every setting. |
 | [docs/adr/](docs/adr/) | Decision records 0001–0008 and the Gate G2 approval record (0000). |
 | [docs/investigation/INVESTIGATION_PLAN.md](docs/investigation/INVESTIGATION_PLAN.md) | Phases 0–11 with workstreams, spikes (≤ $15 total), deliverables and exit gates, then the delivery roadmap (R0–R5). |
 | [docs/investigation/DECISION_LOG.md](docs/investigation/DECISION_LOG.md) | 29 design decisions (7 already decided by the owner), each with a recommendation and the evidence it needs. |
