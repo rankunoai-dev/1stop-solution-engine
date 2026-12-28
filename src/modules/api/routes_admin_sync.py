@@ -18,20 +18,21 @@ POST /api/v1/admin/tools/import
     Add or update many tools from a CSV file.
 
 POST /api/v1/admin/sources
-    Link a GitHub repository to a tool.
+    Link a GitHub repository or a Google Drive folder to a tool.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Self
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from src.integrations.gdrive.folder import parse_drive_folder
 from src.integrations.gdrive.registry import parse_github_repo, slugify_tool_name
 from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
 from src.modules.ingestion.registry_sync import enqueue_registry_sync, import_registry_csv
@@ -110,13 +111,20 @@ class ImportToolsResponse(BaseModel):
 
 
 class CreateSourceBody(BaseModel):
-    """Body for POST /admin/sources."""
+    """Body for POST /admin/sources: give either ``repo`` or ``drive_folder``."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     tool_id: uuid.UUID
-    repo: str = Field(min_length=1, max_length=300)
+    repo: str | None = Field(default=None, min_length=1, max_length=300)
     branch: str = Field(default="main", pattern=r"^[A-Za-z0-9._/-]+$", max_length=200)
+    drive_folder: str | None = Field(default=None, min_length=1, max_length=300)
+
+    @model_validator(mode="after")
+    def _one_place(self) -> Self:
+        if (self.repo is None) == (self.drive_folder is None):
+            raise ValueError("Give either repo or drive_folder")
+        return self
 
 
 @router_admin_sync.get("/sync", response_model=list[SourceStatus])
@@ -265,6 +273,19 @@ async def import_tools(
     }
 
 
+def _parse_place(body: CreateSourceBody) -> tuple[str, dict[str, str], str]:
+    """Return ``(kind, locator, label)`` of the place *body* points to."""
+    if body.drive_folder is not None:
+        folder_id = parse_drive_folder(body.drive_folder)
+        if folder_id is None:
+            raise HTTPException(status_code=422, detail="Paste the address of a Drive folder")
+        return "drive_file", {"folder_id": folder_id}, "This Drive folder"
+    repo = parse_github_repo(body.repo or "")
+    if repo is None:
+        raise HTTPException(status_code=422, detail="Write the repository as owner/repo")
+    return "github_repo", {"repo": repo, "branch": body.branch}, f"{repo} ({body.branch})"
+
+
 @router_admin_sync.post(
     "/sources", response_model=SourceStatus, status_code=201, dependencies=[Depends(verify_csrf)]
 )
@@ -273,10 +294,8 @@ async def create_source(
     admin: UserRow = Depends(require_admin),
     conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
-    """Link a GitHub repository to an existing tool."""
-    repo = parse_github_repo(body.repo)
-    if repo is None:
-        raise HTTPException(status_code=422, detail="Write the repository as owner/repo")
+    """Link a GitHub repository or a Google Drive folder to an existing tool."""
+    kind, locator, label = _parse_place(body)
     # The row lock stops a double click from adding the same source twice.
     found = await conn.execute(
         sa.select(t_tools.c.id, t_tools.c.space_id, t_tools.c.name)
@@ -286,16 +305,15 @@ async def create_source(
     tool = found.mappings().fetchone()
     if tool is None:
         raise HTTPException(status_code=404, detail="Tool not found")
-    locator = {"repo": repo, "branch": body.branch}
     existing = await conn.execute(
         sa.select(t_sources.c.id).where(
             t_sources.c.tool_id == body.tool_id,
-            t_sources.c.kind == "github_repo",
+            t_sources.c.kind == kind,
             t_sources.c.locator.contains(locator),
         )
     )
     if existing.first() is not None:
-        raise HTTPException(status_code=409, detail=f"{repo} ({body.branch}) is already added")
+        raise HTTPException(status_code=409, detail=f"{label} is already added")
 
     source_id = uuid.uuid4()
     await conn.execute(
@@ -303,7 +321,7 @@ async def create_source(
             id=source_id,
             space_id=tool["space_id"],
             tool_id=body.tool_id,
-            kind="github_repo",
+            kind=kind,
             locator=locator,
             status="active",
         )
@@ -319,7 +337,7 @@ async def create_source(
         "id": source_id,
         "tool_id": body.tool_id,
         "tool_name": tool["name"],
-        "kind": "github_repo",
+        "kind": kind,
         "locator": locator,
         "status": "active",
         "status_detail": None,

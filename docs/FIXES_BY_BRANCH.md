@@ -343,7 +343,7 @@ Five files conflict when the branches are merged separately. The combined branch
 
 ## 7. Later additions: `aadish/team-best-of-all`
 
-This branch starts from the combined branch and adds the best parts of the versions by Aditi and Khushi, plus corrections found while comparing them (28 December 2026).
+This branch starts from the combined branch and adds the best parts of the versions by Aditi, Khushi and Anaya, plus corrections found while comparing them (28 December 2026).
 
 | Problem | Fix | Also affects |
 | --- | --- | --- |
@@ -354,6 +354,7 @@ This branch starts from the combined branch and adds the best parts of the versi
 | An answer was lost when the user closed the page. | The answer is finished and saved in the background. | Chat history, spending records |
 | The login cookie was not marked secure on HTTPS in development. | It is, whenever the visitor uses HTTPS. | Login |
 | Nothing downloaded the tool list from Google Drive. | A service account reads an Excel file or Google Sheet every week. | Tools, sources, weekly job |
+| Documents in Google Drive could not be searched. | A Drive folder can be linked to a tool on the Sources page. Its Google Docs and Markdown files are synced every week, like a repository. | Sources page, weekly job, secret scan |
 | There was no page to add tools and repositories. | The Sources page adds them, imports a CSV file and starts syncs. | Audit log |
 | Only five of the nine fields of a tool card could be edited. | All nine can be edited. | Tool cards in search |
 | With a tool chosen, at most two passages of its README were used. | A chosen tool with few documents can now fill the whole search result. | Answers with a tool filter |
@@ -368,7 +369,7 @@ New Python packages: `openpyxl` and `cryptography`. There are no new database mi
 | Docker image, with a real sync and real Groq answers | Works |
 | Login code and spending alert through real Gmail | Sent |
 | Sync of a private repository with a token | Works |
-| Python tests without a database | 949 pass |
-| Python integration tests | 171 pass |
-| Web app tests | 65 pass |
+| Python tests without a database | 962 pass |
+| Python integration tests | 172 pass |
+| Web app tests | 66 pass |
 | Type checks, lint, layer rules and web build | Pass |

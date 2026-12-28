@@ -124,7 +124,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ csv }),
     }),
-  createSource: (data: { tool_id: string; repo: string; branch: string }) =>
+  createSource: (data: { tool_id: string } & ({ repo: string; branch: string } | { drive_folder: string })) =>
     apiFetch<SourceStatus>('/admin/sources', { method: 'POST', body: JSON.stringify(data) }),
   syncAll: () => apiFetch<SyncEnqueuedResponse>('/admin/sync', { method: 'POST', body: '{}' }),
   syncSource: (id: string) =>

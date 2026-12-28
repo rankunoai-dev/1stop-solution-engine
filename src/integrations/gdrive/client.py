@@ -2,8 +2,8 @@
 
 Authenticates via OAuth 2.0 ``jwt-bearer`` assertions signed with the
 service account's RSA private key (``GDRIVE_SERVICE_ACCOUNT_JSON_B64``).
-Finds a file in a shared folder and downloads it; a Google Sheet is exported
-as an Excel file.
+Finds or lists files in a shared folder and downloads them; a Google Sheet is
+exported as an Excel file.
 """
 
 from __future__ import annotations
@@ -55,6 +55,7 @@ class DriveFile(StrictModel):
     mime_type: str = Field(min_length=1)
     modified_time: str | None = None
     md5_checksum: str | None = None
+    size: int | None = None
     parents: list[str] = Field(default_factory=list)
 
 
@@ -103,6 +104,7 @@ def _file_from_api(item: dict[str, Any]) -> DriveFile:
         mime_type=str(item.get("mimeType") or ""),
         modified_time=item.get("modifiedTime"),
         md5_checksum=item.get("md5Checksum"),
+        size=int(item["size"]) if item.get("size") else None,
         parents=[str(p) for p in (item.get("parents") or [])],
     )
 
@@ -307,14 +309,46 @@ class GoogleDriveClient:
             return None
         return _file_from_api(files[0])
 
+    def list_folder(self, folder_id: str) -> list[DriveFile]:
+        """Return every file directly inside *folder_id*.
+
+        Raises:
+            IntegrationError: if the folder is not shared with the service account.
+                An empty answer would make a sync delete all its documents.
+        """
+        files: list[DriveFile] = []
+        page_token: str | None = None
+        while True:
+            params = {
+                "q": f"'{_escape_query(folder_id)}' in parents and trashed = false",
+                "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,md5Checksum,size)",
+                "pageSize": 1000,
+                "includeItemsFromAllDrives": "true",
+                "supportsAllDrives": "true",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            data = self._request(f"{_DRIVE_BASE_URL}/files", params=params).json()
+            files += [_file_from_api(item) for item in data.get("files") or []]
+            page_token = data.get("nextPageToken")
+            if not page_token:
+                break
+        if not files and not self._is_folder_accessible(folder_id):
+            raise IntegrationError(
+                "gdrive", f"Folder {folder_id} was not found, or is not shared with this app"
+            )
+        return files
+
+    def export(self, drive_file: DriveFile, mime_type: str) -> bytes:
+        """Return a Google Doc or Sheet converted to *mime_type*."""
+        return self._request(
+            f"{_DRIVE_BASE_URL}/files/{drive_file.id}/export", params={"mimeType": mime_type}
+        ).content
+
     def download(self, drive_file: DriveFile) -> bytes:
         """Download raw file bytes or export a Google Sheet as ``.xlsx``."""
         if drive_file.mime_type == GOOGLE_SHEETS_MIME:
-            resp = self._request(
-                f"{_DRIVE_BASE_URL}/files/{drive_file.id}/export",
-                params={"mimeType": XLSX_MIME},
-            )
-            return resp.content
+            return self.export(drive_file, XLSX_MIME)
         resp = self._request(
             f"{_DRIVE_BASE_URL}/files/{drive_file.id}",
             params={"alt": "media", "supportsAllDrives": "true"},

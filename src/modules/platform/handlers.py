@@ -142,14 +142,17 @@ async def _handle_spend_alert(job: jobs.ClaimedJob) -> None:
 
 
 async def _handle_weekly_sync(job: jobs.ClaimedJob) -> None:
-    """Enqueue a sync of the tool registry and of every active repo source."""
+    """Enqueue a sync of the tool registry and of every active source."""
     from src.modules.ingestion.registry_sync import enqueue_registry_sync  # noqa: PLC0415
-    from src.modules.ingestion.sync import enqueue_sync_source  # noqa: PLC0415
+    from src.modules.ingestion.sync import (  # noqa: PLC0415
+        SYNCABLE_SOURCE_KINDS,
+        enqueue_sync_source,
+    )
 
     async with transaction() as conn:
         res = await conn.execute(
             sa.select(t_sources.c.id).where(
-                t_sources.c.status == "active", t_sources.c.kind == "github_repo"
+                t_sources.c.status == "active", t_sources.c.kind.in_(SYNCABLE_SOURCE_KINDS)
             )
         )
         source_ids = [uuid.UUID(str(row[0])) for row in res.fetchall()]

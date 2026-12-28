@@ -9,15 +9,19 @@ from __future__ import annotations
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from pydantic import SecretStr
 
 from src.core.config import Environment
+from src.core.errors import ConfigurationError
+from src.integrations.gdrive.folder import GDriveContentProvider
 from src.integrations.security.gitleaks import GitleaksRunner
 from src.integrations.security.regex_scanner import RegexSecretScanner
 from src.modules.ingestion.sync import (
     SYNC_SOURCE_KIND,
     _build_scanner,
     _prefetch_provider,
+    _sync_drive_folder,
     _sync_github,
     enqueue_sync_source,
     register_handlers,
@@ -252,3 +256,29 @@ class TestBuildScanner:
         assert isinstance(
             self._scanner(Environment.DEVELOPMENT, installed=False), RegexSecretScanner
         )
+
+
+class TestSyncDriveFolder:
+    async def test_missing_key_fails_the_job(self):
+        settings = MagicMock(gdrive_service_account_json_b64=None)
+        source = {"kind": "drive_file", "locator": {"folder_id": "folder-12345"}}
+        with (
+            patch("src.modules.platform.settings.get_onestop_settings", return_value=settings),
+            pytest.raises(ConfigurationError, match="GDRIVE_SERVICE_ACCOUNT_JSON_B64"),
+        ):
+            await _sync_drive_folder(uuid.uuid4(), source)
+
+    async def test_folder_is_read_and_passed_to_the_pipeline(self):
+        settings = MagicMock(gdrive_service_account_json_b64=SecretStr("key"))
+        source_id = uuid.uuid4()
+        source = {"kind": "drive_file", "locator": {"folder_id": "folder-12345"}}
+        with (
+            patch("src.modules.platform.settings.get_onestop_settings", return_value=settings),
+            patch("src.integrations.gdrive.client.GoogleDriveClient") as client_cls,
+            patch("src.modules.ingestion.sync._run_sync", new_callable=AsyncMock) as run,
+        ):
+            await _sync_drive_folder(source_id, source)
+        client_cls.assert_called_once_with("key")
+        sid, _, provider, _ = run.await_args.args
+        assert sid == source_id
+        assert isinstance(provider, GDriveContentProvider)

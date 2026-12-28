@@ -12,21 +12,21 @@ This document lists what is not built, not connected, not good enough yet, or no
 
 | # | Item | Why it matters | Section |
 | --- | --- | --- | --- |
-| 1 | The Google Drive import has never run against the real sheet | The tool list cannot be trusted to update itself yet | 2.1 |
+| 1 | The Google Drive import has never run against the real sheet or folder in this branch | The tool list cannot be trusted to update itself yet | 2.1 |
 | 2 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
 | 3 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
 
 ## 2. Google Drive and GitHub
 
-### 2.1 Google Drive and the tool list
+### 2.1 Google Drive
 
-**What works.** The app downloads an Excel file or a Google Sheet from a Drive folder, creates and updates tools and their GitHub sources, and starts a sync for new repositories. It runs once a week or from the Sources page, and skips a file that has not changed. A CSV file can also be uploaded on the Sources page.
+**What works.** The app downloads an Excel file or a Google Sheet from a Drive folder, creates and updates tools and their GitHub sources, and starts a sync for new repositories. It runs once a week or from the Sources page, and skips a file that has not changed. A CSV file can also be uploaded on the Sources page. The Google Docs and Markdown files in a Drive folder can be synced into the search as well.
 
 **What is missing**
-- **A test with the real sheet.** It was only tested with a stand-in for Google Drive. It needs a Google service account with the sheet shared to it, and the settings `GDRIVE_SERVICE_ACCOUNT_JSON_B64`, `GDRIVE_REGISTRY_FOLDER_ID` and `GDRIVE_REGISTRY_FILE_NAME`.
+- **A test with the real sheet and a real folder.** Both were only tested with a stand-in for Google Drive. It needs a Google service account with the sheet shared to it, and the settings `GDRIVE_SERVICE_ACCOUNT_JSON_B64`, `GDRIVE_REGISTRY_FOLDER_ID` and `GDRIVE_REGISTRY_FILE_NAME`.
 - **Column names.** Common names are understood. The names in the real sheet still have to be checked.
 - **Tools removed from the sheet.** They stay in the app.
-- **Documents in Drive.** Only the tool list is read. Google Docs and PDFs are not indexed.
+- **Other documents in Drive.** Subfolders, PDFs, Word files, slides and sheets are not indexed. Markdown files over 1 MiB are skipped.
 
 ### 2.2 GitHub
 

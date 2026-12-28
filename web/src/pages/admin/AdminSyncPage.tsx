@@ -34,9 +34,11 @@ export function AdminSyncPage() {
   const [creatingTool, setCreatingTool] = useState(false)
   const [toolError, setToolError] = useState<string | null>(null)
 
-  // Add GitHub Source form state
+  // Add Source form state
   const [showAddSource, setShowAddSource] = useState(false)
   const [selectedToolId, setSelectedToolId] = useState('')
+  const [place, setPlace] = useState<'github' | 'drive'>('github')
+  const [driveFolder, setDriveFolder] = useState('')
   const [repoSlug, setRepoSlug] = useState('')
   const [branch, setBranch] = useState('main')
   const [creatingSource, setCreatingSource] = useState(false)
@@ -106,14 +108,16 @@ export function AdminSyncPage() {
     try {
       const created = await api.createSource({
         tool_id: selectedToolId,
-        repo: repoSlug.trim(),
-        branch: branch.trim() || 'main',
+        ...(place === 'drive'
+          ? { drive_folder: driveFolder.trim() }
+          : { repo: repoSlug.trim(), branch: branch.trim() || 'main' }),
       })
       setSources((prev) => [...prev, created])
       setRepoSlug('')
+      setDriveFolder('')
       setBranch('main')
       setShowAddSource(false)
-      setNotice(`GitHub source "${fmtLocator(created)}" added.`)
+      setNotice(`Source "${fmtLocator(created)}" added.`)
     } catch (err) {
       setSourceError(err instanceof Error ? err.message : 'Failed to add source')
     } finally {
@@ -224,7 +228,7 @@ export function AdminSyncPage() {
                 setSourceError(null)
               }}
             >
-              {showAddSource ? 'Close Source Form' : '+ Add GitHub Source'}
+              {showAddSource ? 'Close Source Form' : '+ Add Source'}
             </button>
             <label className="btn btn--secondary btn--sm">
               {importing ? 'Importing…' : 'Import CSV'}
@@ -346,10 +350,10 @@ export function AdminSyncPage() {
               gap: 'var(--space-3)',
             }}
           >
-            <h3 style={{ fontSize: '0.9375rem', fontWeight: 600 }}>Add GitHub Source</h3>
+            <h3 style={{ fontSize: '0.9375rem', fontWeight: 600 }}>Add Source</h3>
             {tools.length === 0 ? (
               <p style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)' }}>
-                Create a tool first before adding a repository source.
+                Create a tool first before adding a source.
               </p>
             ) : (
               <>
@@ -369,6 +373,36 @@ export function AdminSyncPage() {
                     ))}
                   </select>
                 </div>
+                <div className="form-group">
+                  <label htmlFor="source-place" className="form-label">Documents are in</label>
+                  <select
+                    id="source-place"
+                    className="form-select"
+                    value={place}
+                    onChange={(e) => setPlace(e.target.value === 'drive' ? 'drive' : 'github')}
+                  >
+                    <option value="github">GitHub repository</option>
+                    <option value="drive">Google Drive folder</option>
+                  </select>
+                </div>
+                {place === 'drive' ? (
+                  <div className="form-group">
+                    <label htmlFor="source-folder" className="form-label">Drive folder address</label>
+                    <input
+                      id="source-folder"
+                      className="form-input"
+                      required
+                      placeholder="https://drive.google.com/drive/folders/…"
+                      value={driveFolder}
+                      onChange={(e) => setDriveFolder(e.target.value)}
+                    />
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-muted)' }}>
+                      Share the folder with the app’s Google service account first. Google Docs and
+                      Markdown files are read, subfolders are not.
+                    </p>
+                  </div>
+                ) : (
+                <>
                 <div className="form-group">
                   <label htmlFor="source-repo" className="form-label">GitHub Repository</label>
                   <input
@@ -390,6 +424,8 @@ export function AdminSyncPage() {
                     onChange={(e) => setBranch(e.target.value)}
                   />
                 </div>
+                </>
+                )}
                 {sourceError !== null && <p className="form-error">{sourceError}</p>}
                 <div>
                   <button type="submit" className="btn btn--primary btn--sm" disabled={creatingSource}>
@@ -454,7 +490,7 @@ export function AdminSyncPage() {
                 {sources.length === 0 && (
                   <tr>
                     <td colSpan={7} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>
-                      No sources configured yet. Add a tool and GitHub repository above.
+                      No sources configured yet. Add a tool and a source above.
                     </td>
                   </tr>
                 )}

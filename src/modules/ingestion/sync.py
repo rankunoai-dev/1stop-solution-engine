@@ -26,7 +26,7 @@ from src.modules.platform import jobs
 from src.modules.platform.tables import t_sources
 
 if TYPE_CHECKING:
-    from src.modules.ingestion.pipeline import SecretScanner
+    from src.modules.ingestion.pipeline import ContentProvider, SecretScanner
     from src.modules.platform.settings import OneStopSettings
 
 __all__ = [
@@ -40,7 +40,7 @@ __all__ = [
 
 SYNC_SOURCE_KIND = "ingestion.sync_source"
 INDEX_DOCUMENT_KIND = "ingestion.index_document"
-SYNCABLE_SOURCE_KINDS: tuple[str, ...] = ("github_repo",)
+SYNCABLE_SOURCE_KINDS: tuple[str, ...] = ("github_repo", "drive_file")
 
 # Reuse a sync job that has not finished; run a waiting retry straight away.
 _PENDING_SYNC_SQL = sa.text(
@@ -198,6 +198,8 @@ async def _handle_sync_source(job: jobs.ClaimedJob) -> None:
     kind = source_data["kind"]
     if kind == "github_repo":
         await _sync_github(source_id, source_data)
+    elif kind == "drive_file":
+        await _sync_drive_folder(source_id, source_data)
     elif kind == "manual":
         _logger.info("sync job %s: source %s has no remote; nothing to sync", job.id, source_id)
     else:
@@ -224,11 +226,8 @@ async def _sync_github(
     source_id: uuid.UUID,
     source: dict[str, Any],
 ) -> None:
-    """Wire GitHub + gitleaks, prefetch off-transaction, and run the pipeline."""
-    from src.integrations.embeddings.fastembed_local import get_embedder  # noqa: PLC0415
+    """Read a GitHub repository and run the pipeline."""
     from src.integrations.github.client import GitHubContentProvider  # noqa: PLC0415
-    from src.modules.ingestion.pipeline import sync_source  # noqa: PLC0415
-    from src.modules.platform.db import transaction  # noqa: PLC0415
     from src.modules.platform.settings import get_onestop_settings  # noqa: PLC0415
 
     settings = get_onestop_settings()
@@ -246,10 +245,44 @@ async def _sync_github(
         repo=repo,
         branch=locator.get("branch", "main"),
     )
+    await _run_sync(source_id, source, provider, settings)
+
+
+async def _sync_drive_folder(source_id: uuid.UUID, source: dict[str, Any]) -> None:
+    """Read the documents in a Google Drive folder and run the pipeline."""
+    from src.core.errors import ConfigurationError  # noqa: PLC0415
+    from src.integrations.gdrive.client import GoogleDriveClient  # noqa: PLC0415
+    from src.integrations.gdrive.folder import GDriveContentProvider  # noqa: PLC0415
+    from src.modules.platform.settings import get_onestop_settings  # noqa: PLC0415
+
+    settings = get_onestop_settings()
+    key = settings.gdrive_service_account_json_b64
+    if key is None:
+        msg = "Set GDRIVE_SERVICE_ACCOUNT_JSON_B64 to read documents from Google Drive"
+        raise ConfigurationError(msg)
+    folder_id = (source.get("locator") or {}).get("folder_id")
+    if not folder_id:
+        raise ValueError(f"source {source_id} has no 'folder_id' in its locator")
+
+    with GoogleDriveClient(key.get_secret_value()) as client:
+        await _run_sync(source_id, source, GDriveContentProvider(client, folder_id), settings)
+
+
+async def _run_sync(
+    source_id: uuid.UUID,
+    source: dict[str, Any],
+    provider: ContentProvider,
+    settings: OneStopSettings,
+) -> None:
+    """Prefetch from *provider* off-transaction, then scan, embed and store."""
+    from src.integrations.embeddings.fastembed_local import get_embedder  # noqa: PLC0415
+    from src.modules.ingestion.pipeline import sync_source  # noqa: PLC0415
+    from src.modules.platform.db import transaction  # noqa: PLC0415
+
     prefetched = await asyncio.to_thread(_prefetch_provider, provider, source.get("last_revision"))
     if prefetched is None:
         _logger.debug(
-            "github sync skipped: source=%s already at revision %s",
+            "sync skipped: source=%s already at revision %s",
             source_id,
             source.get("last_revision"),
         )
@@ -260,7 +293,7 @@ async def _sync_github(
     async with transaction() as conn:
         result = await sync_source(conn, source_id, prefetched, embedder, scanner=scanner)
     _logger.info(
-        "github sync complete: source=%s new=%d unchanged=%d deleted=%d quarantined=%d",
+        "sync complete: source=%s new=%d unchanged=%d deleted=%d quarantined=%d",
         source_id,
         result.files_new_version,
         result.files_unchanged,

@@ -58,6 +58,9 @@ async def test_bad_requests_are_refused(client: AsyncClient, db_conn: AsyncConne
         ("sources", {"tool_id": tool_id, "repo": "https://gitlab.com/a/b"}, 422),
         ("sources", {"tool_id": tool_id, "repo": "a/b", "branch": "x?y=1"}, 422),
         ("sources", {"tool_id": str(uuid.uuid4()), "repo": "a/b"}, 404),
+        ("sources", {"tool_id": tool_id}, 422),
+        ("sources", {"tool_id": tool_id, "repo": "a/b", "drive_folder": "1AbC_def-456"}, 422),
+        ("sources", {"tool_id": tool_id, "drive_folder": "https://example.com/x"}, 422),
         (f"sync/{uuid.uuid4()}", {}, 404),
     ]:
         resp = await client.post(f"/api/v1/admin/{path}", json=body)
@@ -86,3 +89,25 @@ async def test_csv_import_and_drive_that_is_not_set_up(
     sync = await client.post(f"/api/v1/admin/sync/{registry.scalar_one()}", json={})
     assert sync.status_code == 409
     assert "Google Drive" in sync.json()["detail"]
+
+
+async def test_add_a_drive_folder_and_sync_it(
+    client: AsyncClient, db_conn: AsyncConnection
+) -> None:
+    _, csrf = await _login_as_admin(client, db_conn)
+    client.headers["X-CSRF-Token"] = csrf
+    tool_id = (await client.post("/api/v1/admin/tools", json={"name": "Drive Tool"})).json()["id"]
+    body = {
+        "tool_id": tool_id,
+        "drive_folder": "https://drive.google.com/drive/folders/1AbC_def-456?usp=sharing",
+    }
+
+    added = await client.post("/api/v1/admin/sources", json=body)
+    assert added.status_code == 201
+    assert (added.json()["kind"], added.json()["locator"]) == (
+        "drive_file",
+        {"folder_id": "1AbC_def-456"},
+    )
+    assert (await client.post("/api/v1/admin/sources", json=body)).status_code == 409
+    synced = await client.post(f"/api/v1/admin/sync/{added.json()['id']}", json={})
+    assert synced.json()["enqueued"] == 1

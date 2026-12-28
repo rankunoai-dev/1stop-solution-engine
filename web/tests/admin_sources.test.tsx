@@ -104,7 +104,7 @@ describe('AdminSyncPage', () => {
     renderPage()
     await screen.findByText('acme/rank-engine (main)')
 
-    fireEvent.click(screen.getByRole('button', { name: '+ Add GitHub Source' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
     fireEvent.change(screen.getByLabelText('GitHub Repository'), { target: { value: 'acme/docs' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add Source' }))
 
@@ -129,6 +129,29 @@ describe('AdminSyncPage', () => {
       expect(api.syncAll).toHaveBeenCalledTimes(1)
     })
     expect(await screen.findByRole('status')).toHaveTextContent('Queued 2 sync jobs.')
+  })
+
+  it('adds a Google Drive folder', async () => {
+    vi.mocked(api.createSource).mockResolvedValue({
+      ...SOURCES[0],
+      id: 's-3',
+      kind: 'drive_file',
+      locator: { folder_id: '1AbC_def-456' },
+    })
+    renderPage()
+    await screen.findByText('acme/rank-engine (main)')
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
+    fireEvent.change(screen.getByLabelText('Documents are in'), { target: { value: 'drive' } })
+    expect(screen.queryByLabelText('Branch')).not.toBeInTheDocument()
+    const address = 'https://drive.google.com/drive/folders/1AbC_def-456'
+    fireEvent.change(screen.getByLabelText('Drive folder address'), { target: { value: address } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add Source' }))
+
+    await waitFor(() => {
+      expect(api.createSource).toHaveBeenCalledWith({ tool_id: 't-1', drive_folder: address })
+    })
+    expect(await screen.findByText('folder_id: 1AbC_def-456')).toBeInTheDocument()
   })
 
   it('imports a CSV file and lists the rows it could not use', async () => {
