@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import math
 import re
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -27,6 +28,7 @@ from pathlib import Path
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from src.core.errors import ProviderBusyError
 from src.integrations.embeddings.fastembed_local import FastEmbedLocal, get_embedder
 from src.integrations.llm.base import LLMProvider as LLMProviderProtocol
 from src.integrations.llm.base import Message, Usage
@@ -254,6 +256,24 @@ async def _load_tool_names(
         sa.select(t_tools.c.id, t_tools.c.name).where(t_tools.c.id.in_(tool_ids))
     )
     return {uuid.UUID(str(row.id)): str(row.name) for row in result}
+
+
+def _failure_event(exc: Exception, conversation_id: str) -> ErrorEvent:
+    """Tell the user to wait when the AI provider is busy, else report a failure."""
+    if not isinstance(exc, ProviderBusyError):
+        return ErrorEvent(detail="LLM streaming failed.", conversation_id=conversation_id)
+    wait = exc.retry_after_s
+    if wait is None:
+        when = "in a minute"
+    elif wait <= 90:
+        when = f"in about {max(2, math.ceil(wait))} seconds"
+    else:
+        when = f"in about {math.ceil(wait / 60)} minutes"
+    return ErrorEvent(
+        code="provider_busy",
+        detail=f"The AI model is busy right now. Please try again {when}.",
+        conversation_id=conversation_id,
+    )
 
 
 _PROMPT_TAG_RE = re.compile(r"<(?=\s*/?\s*(?:doc|question)\b)", re.IGNORECASE)
@@ -818,13 +838,7 @@ async def answer_stream(
                         await conn.commit()
                 except Exception:
                     _logger.exception("Failed to record LLM failure row")
-                yield encode_sse(
-                    ErrorEvent(
-                        code="internal_error",
-                        detail="LLM streaming failed.",
-                        conversation_id=conversation_id_str,
-                    )
-                )
+                yield encode_sse(_failure_event(exc, conversation_id_str))
                 return
 
             # Step 9: post-check

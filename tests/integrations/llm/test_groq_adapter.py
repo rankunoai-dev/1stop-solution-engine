@@ -12,11 +12,11 @@ import pytest
 import respx
 from pydantic import SecretStr
 
-from src.core.errors import ConfigurationError, IntegrationError
+from src.core.errors import ConfigurationError, IntegrationError, ProviderBusyError
 from src.integrations.llm._stream import estimate_tokens
 from src.integrations.llm.base import LLMProvider, Message
 from src.integrations.llm.groq_adapter import GROQ_BASE_URL, GroqAdapter
-from src.modules.assistant.answer import _build_provider
+from src.modules.assistant.answer import _build_provider, _failure_event
 from src.modules.platform.settings import LLMProvider as SettingsProvider
 
 _URL = f"{GROQ_BASE_URL}/chat/completions"
@@ -91,3 +91,50 @@ def test_build_provider_needs_key_and_model() -> None:
 
 def test_estimate_leans_high_for_other_scripts() -> None:
     assert estimate_tokens([Message(role="user", content="नमस्ते")]) == 6
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("pieces", "expected"),
+    [
+        (["Fast【4】."], "Fast[4]."),
+        (["Fast", "【", "4", "†L1-L9", "】【5】", " ok"], "Fast[4][5] ok"),
+        (["See 【note】 here"], "See 【note】 here"),
+        (["left open 【4"], "left open 【4"),
+        (["【" + "x" * 60, "y"], "【" + "x" * 60 + "y"),
+    ],
+)
+async def test_source_markers_become_square_brackets(pieces: list[str], expected: str) -> None:
+    body = b"".join(_content(p) for p in pieces) + b"data: [DONE]\n\n"
+    respx.post(_URL).mock(return_value=httpx.Response(200, content=body))
+    adapter = GroqAdapter(api_key="k", model="openai/gpt-oss-120b")
+    parts = [d.text async for d in adapter.stream(_HI)]
+    await adapter.aclose()
+    assert "".join(parts) == expected
+    assert all(parts)
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("headers", "message", "shown"),
+    [
+        ({"retry-after": "9"}, "Rate limit reached", "in about 9 seconds"),
+        ({}, "Rate limit. Please try again in 8.07s.", "in about 9 seconds"),
+        ({}, "Rate limit. Please try again in 7m12.5s.", "in about 8 minutes"),
+        ({}, "Too many requests", "in a minute"),
+    ],
+)
+async def test_busy_provider_tells_the_user_to_wait(
+    headers: dict[str, str], message: str, shown: str
+) -> None:
+    respx.post(_URL).mock(
+        return_value=httpx.Response(429, headers=headers, json={"error": {"message": message}})
+    )
+    adapter = GroqAdapter(api_key="k", model="openai/gpt-oss-120b")
+    with pytest.raises(ProviderBusyError) as caught:
+        _ = [d async for d in adapter.stream(_HI)]
+    await adapter.aclose()
+    event = _failure_event(caught.value, "c1")
+    assert event.code == "provider_busy"
+    assert shown in event.detail
+    assert _failure_event(IntegrationError("groq", "HTTP 500"), "c1").code == "internal_error"

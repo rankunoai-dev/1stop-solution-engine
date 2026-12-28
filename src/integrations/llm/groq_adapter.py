@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
+import re
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -18,6 +20,10 @@ from src.integrations.llm.pricing import cost_usd
 __all__ = ["GROQ_BASE_URL", "GroqAdapter"]
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+
+# gpt-oss often writes a source as 【4】 or 【4†L1-L9】 instead of [4].
+_MARKER_RE = re.compile(r"【(\d{1,2})(?:†[^】]*)?】")
+_MAX_MARKER = 40
 
 
 class GroqAdapter:
@@ -52,7 +58,25 @@ class GroqAdapter:
         max_tokens: int = 1024,
         temperature: float = 0.7,
     ) -> AsyncGenerator[Delta, None]:
-        """Yield streamed text deltas from Groq."""
+        """Yield streamed text deltas from Groq, with sources written as ``[4]``."""
+        held = ""  # an unfinished 【 marker
+        async with contextlib.aclosing(
+            self._stream_text(messages, max_tokens, temperature)
+        ) as texts:
+            async for text in texts:
+                held = _MARKER_RE.sub(r"[\1]", held + text)
+                start = held.rfind("【")
+                if start == -1 or "】" in held[start:] or len(held) - start > _MAX_MARKER:
+                    start = len(held)
+                if start:
+                    yield Delta(text=held[:start])
+                held = held[start:]
+        if held:
+            yield Delta(text=held)
+
+    async def _stream_text(
+        self, messages: list[Message], max_tokens: int, temperature: float
+    ) -> AsyncGenerator[str, None]:
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
@@ -96,7 +120,7 @@ class GroqAdapter:
                     for choice in chunk.get("choices") or []:
                         text = str((choice.get("delta") or {}).get("content") or "")
                         if text:
-                            yield Delta(text=text)
+                            yield text
         except httpx.HTTPError as exc:
             raise IntegrationError("groq", str(exc)) from exc
 
