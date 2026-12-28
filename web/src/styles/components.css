@@ -198,7 +198,16 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  min-height: 0;
   scroll-behavior: smooth;
+}
+
+/* Bars keep their height; only the messages between them scroll. */
+.chat-tool-bar,
+.chat-history,
+.chat-input-bar,
+.chat-messages > * {
+  flex-shrink: 0;
 }
 
 .chat-empty {

@@ -363,7 +363,7 @@ export function ChatPage() {
   }
 
   return (
-    <div className="page-shell">
+    <div className="page-shell page-shell--fixed">
       <NavBar />
       <div className="chat-page">
         <div className="chat-tool-bar">
