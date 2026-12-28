@@ -64,7 +64,7 @@ from src.modules.platform.tables import (
     t_tools,
 )
 from src.modules.retrieval.hybrid import RetrievalParams, hybrid_search
-from src.modules.retrieval.ranking import RankingWeights, ScoredChunk, rank_chunks
+from src.modules.retrieval.ranking import RankingWeights, ScoredChunk, doc_cap, rank_chunks
 
 __all__ = ["answer_stream"]
 
@@ -625,6 +625,7 @@ async def answer_stream(
             matches,
             RankingWeights(),
             scope_tool_id=scope_tool_id,
+            per_doc_cap=doc_cap(matches, scope_tool_id, MAX_CONTEXT_CHUNKS),
             top_k=MAX_CONTEXT_CHUNKS,
         )
 

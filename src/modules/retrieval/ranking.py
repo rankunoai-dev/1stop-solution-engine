@@ -17,6 +17,7 @@ from src.modules.retrieval.hybrid import ChunkMatch
 __all__ = [
     "RankingWeights",
     "ScoredChunk",
+    "doc_cap",
     "rank_chunks",
 ]
 
@@ -127,6 +128,17 @@ def _score(
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
+
+def doc_cap(matches: list[ChunkMatch], scope_tool_id: uuid.UUID | None, top_k: int) -> int:
+    """Return how many chunks one document may give.
+
+    Normally two, for variety. A chosen tool may have only a README, which can
+    then fill the whole result.
+    """
+    if scope_tool_id is None or not matches:
+        return 2
+    return max(2, top_k // len({m.document_id for m in matches}))
 
 
 def rank_chunks(

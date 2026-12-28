@@ -127,7 +127,9 @@ kw AS (
   LIMIT 40
 ),
 name AS (
-  SELECT c.id, row_number() OVER (ORDER BY similarity(t.name, p.qtext) DESC) AS r
+  SELECT c.id, row_number() OVER (
+    ORDER BY similarity(t.name, p.qtext) DESC, c.ordinal, c.id
+  ) AS r
   FROM onestop.chunks c
   JOIN onestop.document_versions dv ON dv.id = c.document_version_id
   JOIN onestop.documents d ON d.id = dv.document_id
@@ -138,7 +140,8 @@ name AS (
     AND NOT d.is_deleted
     AND (NOT c.restricted OR :can_see_restricted)
     AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid) OR :include_catalog)
-    AND t.name % p.qtext
+    AND (t.name % p.qtext OR to_tsvector('english', t.name) @@ p.tsq)
+  ORDER BY r
   LIMIT 20
 ),
 rrf AS (

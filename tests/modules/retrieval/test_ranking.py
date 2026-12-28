@@ -11,7 +11,14 @@ from datetime import date, timedelta
 import pytest
 
 from src.modules.retrieval.hybrid import ChunkMatch
-from src.modules.retrieval.ranking import RankingWeights, ScoredChunk, _recency, _score, rank_chunks
+from src.modules.retrieval.ranking import (
+    RankingWeights,
+    ScoredChunk,
+    _recency,
+    _score,
+    doc_cap,
+    rank_chunks,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -289,3 +296,12 @@ class TestRankChunks:
         result = rank_chunks([m], w)
         result[0].heading_path.append("Extra")
         assert original_hp == ["Root", "Section"]
+
+
+def test_a_chosen_tool_with_one_document_can_fill_the_result() -> None:
+    one = [_match(document_id=uuid.UUID(int=1)) for _ in range(8)]
+    many = [_match(document_id=uuid.UUID(int=i)) for i in range(8)]
+    assert doc_cap(one, None, 8) == 2
+    assert doc_cap(one, _TOOL_A, 8) == 8
+    assert doc_cap(many, _TOOL_A, 8) == 2
+    assert doc_cap([], _TOOL_A, 8) == 2

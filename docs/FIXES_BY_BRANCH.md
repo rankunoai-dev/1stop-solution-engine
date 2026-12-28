@@ -356,13 +356,14 @@ This branch starts from the combined branch and adds the best parts of the versi
 | Nothing downloaded the tool list from Google Drive. | A service account reads an Excel file or Google Sheet every week. | Tools, sources, weekly job |
 | There was no page to add tools and repositories. | The Sources page adds them, imports a CSV file and starts syncs. | Audit log |
 | Only five of the nine fields of a tool card could be edited. | All nine can be edited. | Tool cards in search |
+| With a tool chosen, at most two passages of its README were used. | A chosen tool with few documents can now fill the whole search result. | Answers with a tool filter |
 | Groq could not be used. | A Groq adapter was added. | `LLM_PROVIDER`, `GROQ_API_KEY` |
 
 New Python packages: `openpyxl` and `cryptography`. There are no new database migrations.
 
 | Check | Result |
 | --- | --- |
-| Python tests without a database | 939 pass |
+| Python tests without a database | 940 pass |
 | Python integration tests | 171 pass |
 | Web app tests | 65 pass |
 | Type checks, lint, layer rules and web build | Pass |
