@@ -36,6 +36,10 @@ __all__ = [
 
 CACHE_TTL_HOURS: int = 24
 
+# Raise this when answers saved by older code must not be used any more.
+# 2: a chosen tool now limits the search to that tool.
+_KEY_VERSION = 2
+
 _WS = re.compile(r"\s+")
 
 
@@ -60,6 +64,7 @@ def build_cache_key(
     normalised = _WS.sub(" ", question.lower()).strip()
     payload = json.dumps(
         {
+            "version": _KEY_VERSION,
             "space_id": str(space_id),
             "normalised_question": normalised,
             "scope_tool_id": str(scope_tool_id) if scope_tool_id is not None else None,

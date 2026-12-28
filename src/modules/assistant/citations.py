@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 __all__ = [
+    "LiveCitationFilter",
     "detect_abstain",
     "parse_citation_labels",
     "strip_unknown_citations",
@@ -18,6 +19,10 @@ __all__ = [
 # identifier indexing (items[0]) and markdown links ([1](https://...)).
 _CITATION_RE = re.compile(r"(?<!\w)\[(\d{1,2})\](?!\()")
 _CODE_SPAN_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
+# The same, plus code that is still being typed.
+_OPEN_CODE_RE = re.compile(r"```[\s\S]*?(?:```|$)|`[^`\n]+(?:`|$)")
+# A marker that may still change: "[", "[1" or "[1]" (a "(" could follow).
+_PARTIAL_MARKER_RE = re.compile(r"\[\d{0,2}\]?$")
 
 _CANNOT_ANSWER_PATTERNS = [
     "i couldn't find",
@@ -123,3 +128,39 @@ def detect_abstain(text: str) -> bool:
     for phrase in _NON_ABSTAIN_FALSE_POSITIVES:
         lower = lower.replace(phrase, "")
     return any(pattern in lower for pattern in _CANNOT_ANSWER_PATTERNS)
+
+
+class LiveCitationFilter:
+    """Drop ``[n]`` markers that name no source while an answer is streamed.
+
+    Text that may still turn into a marker is held back until the next piece.
+    """
+
+    def __init__(self, valid_labels: set[int]) -> None:
+        """Remember which labels have a source."""
+        self._valid = valid_labels
+        self._raw = ""
+        self._sent = 0
+
+    def feed(self, text: str) -> str:
+        """Add *text* and return what can be shown now."""
+        self._raw += text
+        partial = _PARTIAL_MARKER_RE.search(self._raw)
+        return self._release(partial.start() if partial else len(self._raw))
+
+    def flush(self) -> str:
+        """Return the text that is still held back."""
+        return self._release(len(self._raw))
+
+    def _release(self, end: int) -> str:
+        code = [m.span() for m in _OPEN_CODE_RE.finditer(self._raw)]
+        parts: list[str] = []
+        for match in _CITATION_RE.finditer(self._raw, self._sent, end):
+            in_code = any(start <= match.start() < stop for start, stop in code)
+            if in_code or int(match.group(1)) in self._valid:
+                continue
+            parts.append(self._raw[self._sent : match.start()])
+            self._sent = match.end()
+        parts.append(self._raw[self._sent : end])
+        self._sent = end
+        return "".join(parts)

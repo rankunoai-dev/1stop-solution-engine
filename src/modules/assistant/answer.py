@@ -34,6 +34,7 @@ from src.integrations.llm.ollama_adapter import OllamaAdapter
 from src.integrations.llm.pricing import cost_usd
 from src.modules.assistant.cache import build_cache_key, cache_lookup, cache_write
 from src.modules.assistant.citations import (
+    LiveCitationFilter,
     detect_abstain,
     parse_citation_labels,
     strip_unknown_citations,
@@ -498,7 +499,7 @@ async def answer_stream(
         conn: Open ``AsyncConnection`` inside an active transaction.
         message: The user's question.
         conversation_id_in: Existing conversation UUID from the client, or None.
-        scope_tool_id: Optional tool UUID to boost in ranking.
+        scope_tool_id: Optional tool UUID; only its documents are searched.
         user_id: UUID of the authenticated user.
         space_id: UUID of the knowledge space; ``None`` → look up ``internal``.
         settings: Application settings; defaults to the process singleton.
@@ -613,7 +614,8 @@ async def answer_stream(
                 query=message,
                 query_vector=query_vector,
                 tool_id=scope_tool_id,
-                include_catalog=True,
+                # A chosen tool is a promise: never answer from another tool.
+                include_catalog=scope_tool_id is None,
                 can_see_restricted=is_admin,
                 min_cosine_similarity=MIN_COSINE_SIMILARITY,
             ),
@@ -745,6 +747,7 @@ async def answer_stream(
             full_text = ""
             all_seen_labels: set[int] = set()
             emitted_labels: set[int] = set()
+            live_filter = LiveCitationFilter(set(range(1, len(context_chunks) + 1)))
             usage = Usage(input_tokens=0, output_tokens=0, cost_usd=Decimal("0"))
 
             try:
@@ -754,9 +757,10 @@ async def answer_stream(
                     temperature=TEMPERATURE,
                 ):
                     full_text += delta.text
-                    yield encode_sse(
-                        TokenEvent(text=delta.text, conversation_id=conversation_id_str)
-                    )
+                    if shown := live_filter.feed(delta.text):
+                        yield encode_sse(
+                            TokenEvent(text=shown, conversation_id=conversation_id_str)
+                        )
 
                     # Detect newly completed [n] patterns
                     new_labels = set(parse_citation_labels(full_text))
@@ -779,6 +783,8 @@ async def answer_stream(
                             )
                         emitted_labels.add(label)
 
+                if shown := live_filter.flush():
+                    yield encode_sse(TokenEvent(text=shown, conversation_id=conversation_id_str))
                 usage = await provider.get_usage()
 
                 if reopen is not None:

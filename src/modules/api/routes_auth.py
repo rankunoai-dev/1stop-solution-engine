@@ -38,7 +38,7 @@ from src.modules.platform.auth import (
     verify_login_code,
 )
 from src.modules.platform.rate_limit import check_and_increment
-from src.modules.platform.settings import get_onestop_settings
+from src.modules.platform.settings import OneStopSettings, get_onestop_settings
 
 __all__ = ["router_auth"]
 
@@ -73,6 +73,14 @@ class VerifyCodeBody(BaseModel):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _is_secure_cookie(settings: OneStopSettings, request: Request) -> bool:
+    """Return True on every server, and in local development over https."""
+    if settings.environment is not Environment.DEVELOPMENT:
+        return True
+    proxy_scheme = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return "https" in (request.url.scheme, proxy_scheme)
 
 
 def _client_ip(request: Request) -> str:
@@ -177,7 +185,7 @@ async def verify_code(
         _SESSION_COOKIE,
         raw_token,
         httponly=True,
-        secure=s.environment is Environment.PRODUCTION,
+        secure=_is_secure_cookie(s, request),
         samesite="lax",
         max_age=_SESSION_MAX_AGE,
     )
@@ -205,7 +213,7 @@ async def logout(
     response.delete_cookie(
         _SESSION_COOKIE,
         httponly=True,
-        secure=s.environment is Environment.PRODUCTION,
+        secure=_is_secure_cookie(s, request),
         samesite="lax",
     )
     return {"detail": "Logged out."}

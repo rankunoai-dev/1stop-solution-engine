@@ -22,7 +22,9 @@ POST /api/v1/chat is limited to 20 requests per 60 seconds per user.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 import uuid
 from collections.abc import AsyncGenerator
 
@@ -34,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import current_user, get_db_conn, streaming_user, verify_csrf
 from src.modules.assistant.answer import answer_stream
+from src.modules.assistant.events import ErrorEvent, encode_sse
 from src.modules.platform.auth import UserRow
 from src.modules.platform.db import get_engine
 from src.modules.platform.rate_limit import check_and_increment
@@ -49,7 +52,9 @@ from src.modules.platform.tables import (
     t_tools,
 )
 
-__all__ = ["router_chat", "router_conversations"]
+__all__ = ["finish_running_answers", "router_chat", "router_conversations"]
+
+_logger = logging.getLogger(__name__)
 
 router_chat = APIRouter(prefix="/api/v1", tags=["chat"])
 router_conversations = APIRouter(prefix="/api/v1", tags=["conversations"])
@@ -95,6 +100,48 @@ class FeedbackRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+# Answers being written.  The set keeps the tasks alive when a reader leaves.
+_running_answers: set[asyncio.Task[None]] = set()
+
+
+async def _finish_in_background(events: AsyncGenerator[str, None]) -> AsyncGenerator[str, None]:
+    """Yield *events*, and let them finish even if the reader goes away.
+
+    A closed tab would otherwise stop the answer half way: the AI call is paid
+    for, but nothing is saved in the conversation.
+    """
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def _run() -> None:
+        try:
+            async for event in events:
+                queue.put_nowait(event)
+        except Exception:
+            _logger.exception("Chat answer failed")
+            queue.put_nowait(
+                encode_sse(ErrorEvent(code="internal_error", detail="The answer failed."))
+            )
+        finally:
+            queue.put_nowait(None)
+
+    task = asyncio.create_task(_run())
+    _running_answers.add(task)
+    task.add_done_callback(_running_answers.discard)
+    while (event := await queue.get()) is not None:
+        yield event
+
+
+async def finish_running_answers(timeout_s: float = 8.0) -> None:
+    """Give unfinished answers a moment at shutdown, then stop them."""
+    tasks = set(_running_answers)
+    if not tasks:
+        return
+    _, unfinished = await asyncio.wait(tasks, timeout=timeout_s)
+    for task in unfinished:
+        task.cancel()
+    await asyncio.gather(*unfinished, return_exceptions=True)
+
+
 @router_chat.post("/chat")
 async def chat(
     request: ChatRequest,
@@ -107,13 +154,11 @@ async def chat(
     the model and one to save the answer.  None is held while the model writes,
     so slow answers do not use up the connection pool.
     """
-    from src.modules.assistant.events import ErrorEvent, encode_sse  # noqa: PLC0415
-
     raw_token = http_request.cookies.get("session") or http_request.headers.get(
         "X-Session-Token", ""
     )
 
-    async def event_generator() -> AsyncGenerator[str, None]:
+    async def answer_events() -> AsyncGenerator[str, None]:
         async with get_engine().connect() as conn:
             # -- Rate limits (20/min and 200/day per user) ---------------------
             allowed_min = await check_and_increment(conn, f"chat:{user.id}", 20, 60)
@@ -169,7 +214,7 @@ async def chat(
                 yield event
 
     return StreamingResponse(
-        event_generator(),
+        _finish_in_background(answer_events()),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

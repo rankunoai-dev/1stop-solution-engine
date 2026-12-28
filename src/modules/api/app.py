@@ -52,7 +52,7 @@ from src.modules.api.routes_admin_sync import router_admin_sync
 from src.modules.api.routes_admin_users import router_admin_users
 from src.modules.api.routes_auth import router_auth
 from src.modules.api.routes_catalog import router_catalog
-from src.modules.api.routes_chat import router_chat, router_conversations
+from src.modules.api.routes_chat import finish_running_answers, router_chat, router_conversations
 from src.modules.api.routes_tools import router_tools
 from src.modules.platform.auth import bootstrap_admin
 from src.modules.platform.db import transaction
@@ -92,6 +92,7 @@ def create_app() -> FastAPI:
         try:
             yield
         finally:
+            await finish_running_answers()
             for worker_loop in worker_loops:
                 worker_loop.stop()
             for worker_task in worker_tasks:
@@ -182,7 +183,8 @@ def create_app() -> FastAPI:
         async def _spa_fallback(full_path: str) -> FileResponse:
             if full_path == "api" or full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="Not found")
-            return FileResponse(index_html)
+            # Never cached: after an update an old page would ask for files that are gone.
+            return FileResponse(index_html, headers={"Cache-Control": "no-store"})
 
     return application
 

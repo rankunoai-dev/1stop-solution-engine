@@ -27,6 +27,8 @@ interface Message {
   messageId: string | null
   conversationId: string | null
   sourcesOpen: boolean
+  /** The only tool searched, when nothing was found in it. */
+  emptyScope?: string | null
 }
 
 interface PendingState {
@@ -55,6 +57,11 @@ function makeUserMessage(text: string): Message {
     conversationId: null,
     sourcesOpen: false,
   }
+}
+
+function scopeName(tools: ToolRow[], toolId: string | null): string | null {
+  if (toolId === null) return null
+  return tools.find((t) => t.id === toolId)?.name ?? 'the selected tool'
 }
 
 function fmtConversationDate(iso: string | null): string {
@@ -270,6 +277,7 @@ export function ChatPage() {
               messageId: event.message_id || null,
               conversationId: event.conversation_id,
               sourcesOpen: false,
+              emptyScope: event.abstained ? scopeName(tools, selectedToolId) : null,
             },
           ])
         }
@@ -381,6 +389,7 @@ export function ChatPage() {
                 id="tool-select"
                 className="form-select"
                 value={selectedToolId ?? ''}
+                disabled={sending}
                 onChange={(e) => setSelectedToolId(e.target.value || null)}
               >
                 <option value="">All tools</option>
@@ -434,6 +443,12 @@ export function ChatPage() {
                 capScope={m.capScope}
                 citations={m.citations}
               />
+              {m.emptyScope != null && (
+                <p className="chat-scope-hint">
+                  Only {m.emptyScope} was searched. To ask about another tool, choose it or
+                  &ldquo;All tools&rdquo; in the filter above.
+                </p>
+              )}
               {m.role === 'assistant' && m.sources.length > 0 && (
                 <SourcesPanel
                   items={m.sources}
