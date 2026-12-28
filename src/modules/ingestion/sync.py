@@ -134,10 +134,17 @@ async def _handle_index_document(job: jobs.ClaimedJob) -> None:
 class _PrefetchedProvider:
     """In-memory ContentProvider populated before opening a write transaction."""
 
-    def __init__(self, revision: str, paths: list[str], files: dict[str, str]) -> None:
+    def __init__(
+        self,
+        revision: str,
+        paths: list[str],
+        files: dict[str, str],
+        urls: dict[str, str | None] | None = None,
+    ) -> None:
         self._revision = revision
         self._paths = paths
         self._files = files
+        self._urls = urls or {}
 
     def current_revision(self) -> str:
         return self._revision
@@ -147,6 +154,9 @@ class _PrefetchedProvider:
 
     def read_file(self, path: str) -> str | None:
         return self._files.get(path)
+
+    def web_url(self, path: str) -> str | None:
+        return self._urls.get(path)
 
 
 def _prefetch_provider(
@@ -179,7 +189,8 @@ def _prefetch_provider(
             if text is not None:
                 files[path] = text
 
-    return _PrefetchedProvider(current_rev, indexable, files)
+    urls = {path: provider.web_url(path) for path in files}
+    return _PrefetchedProvider(current_rev, indexable, files, urls)
 
 
 async def _handle_sync_source(job: jobs.ClaimedJob) -> None:

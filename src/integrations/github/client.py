@@ -26,6 +26,7 @@ import base64
 import logging
 import threading
 from typing import Final
+from urllib.parse import quote
 
 import httpx
 
@@ -109,6 +110,10 @@ class GitHubContentProvider:
     # ------------------------------------------------------------------
     # ContentProvider protocol
     # ------------------------------------------------------------------
+
+    def web_url(self, path: str) -> str:
+        """Return the address of *path* on github.com."""
+        return f"https://github.com/{self._repo}/blob/{quote(self._branch)}/{quote(path)}"
 
     def current_revision(self) -> str:
         """Return the latest commit SHA for the configured branch."""

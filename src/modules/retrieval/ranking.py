@@ -76,6 +76,7 @@ class ScoredChunk:
     path: str
     title: str | None
     adr_status: str | None
+    url: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +197,7 @@ def rank_chunks(
                 restricted=m.restricted,
                 path=m.path,
                 title=m.title,
+                url=m.url,
                 adr_status=m.adr_status,
             )
         )

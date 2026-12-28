@@ -78,6 +78,7 @@ class SourceItem:
     title: str
     path: str
     doc_date: str | None = None
+    url: str | None = None
 
 
 @dataclass
@@ -101,6 +102,7 @@ class CitationEvent:
     path: str = ""
     heading_path: list[str] = dc_field(default_factory=list)
     doc_date: str | None = None
+    url: str | None = None
     conversation_id: str = ""
 
 

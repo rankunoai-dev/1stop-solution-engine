@@ -340,6 +340,7 @@ async def get_conversation(
                 t_tools.c.name.label("tool"),
                 t_documents.c.title,
                 t_documents.c.path,
+                t_documents.c.url,
                 t_chunks.c.heading_path,
                 t_chunks.c.doc_date,
             )
@@ -362,6 +363,7 @@ async def get_conversation(
                     "tool": cit_row["tool"],
                     "title": cit_row["title"] or "",
                     "path": cit_row["path"],
+                    "url": cit_row["url"],
                     "heading_path": list(cit_row["heading_path"] or []),
                     "doc_date": str(cit_row["doc_date"]) if cit_row["doc_date"] else None,
                 }

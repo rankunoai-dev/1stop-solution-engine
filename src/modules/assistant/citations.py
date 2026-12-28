@@ -16,8 +16,12 @@ __all__ = [
 ]
 
 # Match standalone 1–2 digit citation markers like [1] or [12], ignoring
-# identifier indexing (items[0]) and markdown links ([1](https://...)).
-_CITATION_RE = re.compile(r"(?<!\w)\[(\d{1,2})\](?!\()")
+# identifier indexing (items[0]) and markdown links ([1](https://...)).  Some
+# models leave out the space ("the brand[4]."), so a marker behind a word counts
+# when the sentence or line ends there.  SafeMarkdown.tsx uses the same rule.
+_CITATION_RE = re.compile(
+    r"(?:(?<!\w)|(?=\[\d{1,2}\](?:\[|[.;!?)](?!\w)|\s*(?:\n|$))))\[(\d{1,2})\](?!\()"
+)
 _CODE_SPAN_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 # The same, plus code that is still being typed.
 _OPEN_CODE_RE = re.compile(r"```[\s\S]*?(?:```|$)|`[^`\n]+(?:`|$)")

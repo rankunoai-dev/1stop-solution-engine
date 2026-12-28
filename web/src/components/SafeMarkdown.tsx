@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { CitationItem } from '../api/types'
+import { sourceHref } from '../lib/sourceHref'
 
 const ALLOWED_HOST_SUFFIXES = ['rankuno.com']
 // Anyone can publish on github.com, so only our own organisation's pages are linked.
@@ -31,7 +32,7 @@ function inlineNodes(
   keyPfx: string,
   citationMap: Map<number, CitationItem>,
 ): ReactNode[] {
-  const RE = /\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)|(?<!\w)\[(\d{1,2})\](?!\()/g
+  const RE = /\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)|(?:(?<!\w)|(?=\[\d{1,2}\](?:\[|[.;!?)](?!\w)|\s*$)))\[(\d{1,2})\](?!\()/g
   const out: ReactNode[] = []
   let pos = 0
   let idx = 0
@@ -63,9 +64,16 @@ function inlineNodes(
       const label = Number(m[5])
       const cited = citationMap.get(label)
       if (cited !== undefined) {
+        const href = sourceHref(cited.url)
         out.push(
           <sup key={k} className="md-citation" title={citationTitle(cited)}>
-            [{label}]
+            {href !== null ? (
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                [{label}]
+              </a>
+            ) : (
+              `[${label}]`
+            )}
           </sup>,
         )
       } else {

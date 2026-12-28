@@ -505,6 +505,7 @@ t_documents = sa.Table(
     sa.Column("source_id", postgresql.UUID(as_uuid=True), nullable=False),
     sa.Column("path", sa.Text(), nullable=False),
     sa.Column("title", sa.Text()),
+    sa.Column("url", sa.Text()),
     sa.Column("doc_type", sa.Text(), nullable=False),
     sa.Column("adr_status", sa.Text()),
     sa.Column(

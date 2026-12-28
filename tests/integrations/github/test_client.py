@@ -370,3 +370,11 @@ class TestRetry:
             respx.get(COMMITS_URL).mock(return_value=httpx.Response(500, text="error"))
             with pytest.raises(IntegrationError):
                 provider.current_revision()
+
+
+def test_web_url_points_to_the_file_on_the_branch() -> None:
+    provider = GitHubContentProvider(token=None, repo="acme/bot", branch="release/1")
+    assert (
+        provider.web_url("docs/My guide#1.md")
+        == "https://github.com/acme/bot/blob/release/1/docs/My%20guide%231.md"
+    )

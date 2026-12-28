@@ -101,3 +101,10 @@ def test_empty_shared_folder_has_no_files(drive: GoogleDriveClient) -> None:
     provider = _provider(drive)
     respx.get(f"{_FILES}/{_FOLDER_ID}").respond(json={"id": _FOLDER_ID})
     assert provider.list_paths() == []
+
+
+def test_web_url_opens_docs_and_files(drive: GoogleDriveClient) -> None:
+    provider = _provider(drive, _item("d1", "Guide", _DOC), _item("f1", "README.md"))
+    assert provider.web_url("Guide.md") == "https://docs.google.com/document/d/d1/edit"
+    assert provider.web_url("README.md") == "https://drive.google.com/file/d/f1/view"
+    assert provider.web_url("missing.md") is None

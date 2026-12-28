@@ -97,6 +97,7 @@ class _CachedChunk:
     path: str
     heading_path: list[str]
     doc_date: str | None
+    url: str | None
 
 
 # Module-level embedder; lazily initialised on first request.
@@ -301,6 +302,7 @@ async def _load_cached_context(
             t_tools.c.name,
             t_documents.c.title,
             t_documents.c.path,
+            t_documents.c.url,
         )
         .join(t_document_versions, t_document_versions.c.id == t_chunks.c.document_version_id)
         .join(t_documents, t_documents.c.id == t_document_versions.c.document_id)
@@ -317,6 +319,7 @@ async def _load_cached_context(
             path=str(rows[cid]["path"]),
             heading_path=list(rows[cid]["heading_path"] or []),
             doc_date=str(rows[cid]["doc_date"]) if rows[cid]["doc_date"] else None,
+            url=rows[cid]["url"],
         )
         for label, cid in enumerate(chunk_ids, start=1)
         if cid in rows
@@ -572,6 +575,7 @@ async def answer_stream(
                             title=c.title,
                             path=c.path,
                             doc_date=c.doc_date,
+                            url=c.url,
                         )
                         for c in cached_context
                     ],
@@ -591,6 +595,7 @@ async def answer_stream(
                         path=c.path,
                         heading_path=c.heading_path,
                         doc_date=c.doc_date,
+                        url=c.url,
                         conversation_id=conversation_id_str,
                     )
                 )
@@ -659,6 +664,7 @@ async def answer_stream(
                 title=c.title or "",
                 path=c.path,
                 doc_date=str(c.doc_date) if c.doc_date is not None else None,
+                url=c.url,
             )
             for i, c in enumerate(context_chunks, start=1)
         ]
@@ -799,6 +805,7 @@ async def answer_stream(
                                     path=chunk.path,
                                     heading_path=chunk.heading_path,
                                     doc_date=str(chunk.doc_date) if chunk.doc_date else None,
+                                    url=chunk.url,
                                     conversation_id=conversation_id_str,
                                 )
                             )

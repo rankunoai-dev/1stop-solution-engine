@@ -48,6 +48,7 @@ export interface SourceItem {
   title: string
   path: string
   doc_date: string | null
+  url?: string | null
 }
 
 // Chat — citation item from SSE citation event or stored conversation
@@ -59,6 +60,7 @@ export interface CitationItem {
   path?: string
   heading_path?: string[]
   doc_date?: string | null
+  url?: string | null
 }
 
 // Chat — conversation history
@@ -100,6 +102,7 @@ export type SSEEvent =
       path: string
       heading_path: string[]
       doc_date: string | null
+      url?: string | null
       conversation_id: string
     }
   | { type: 'abstain'; reason: string; conversation_id: string }

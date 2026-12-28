@@ -295,6 +295,26 @@ async def _upsert_document(
     return cast(uuid.UUID, result.scalar_one())
 
 
+async def _store_urls(
+    conn: AsyncConnection, source_id: uuid.UUID, provider: ContentProvider, paths: list[str]
+) -> None:
+    """Save where each document can be opened, also for documents that did not change."""
+    web_url = getattr(provider, "web_url", None)
+    if web_url is None:
+        return
+    for path in paths:
+        url = web_url(path)
+        await conn.execute(
+            sa.update(t_documents)
+            .where(
+                t_documents.c.source_id == source_id,
+                t_documents.c.path == path,
+                t_documents.c.url.is_distinct_from(url),
+            )
+            .values(url=url)
+        )
+
+
 async def _insert_version(
     conn: AsyncConnection,
     document_id: uuid.UUID,
@@ -706,6 +726,8 @@ async def sync_source(
 
         result.files_new_version += 1
         result.chunks_inserted += n_inserted
+
+    await _store_urls(conn, source_id, provider, clean_paths)
 
     # Step 6 — mark deleted and deactivate their chunks
     n_deleted, deleted_chunk_ids = await _mark_deleted_docs(

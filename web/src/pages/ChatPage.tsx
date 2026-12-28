@@ -82,6 +82,7 @@ function sourcesFromCitations(citations: CitationItem[]): SourceItem[] {
     title: c.title ?? c.path ?? 'Source',
     path: c.path ?? '',
     doc_date: c.doc_date ?? null,
+    url: c.url ?? null,
   }))
 }
 
@@ -216,6 +217,7 @@ export function ChatPage() {
                     path: event.path,
                     heading_path: event.heading_path,
                     doc_date: event.doc_date,
+                    url: event.url,
                   },
                 ],
                 conversationId: event.conversation_id,

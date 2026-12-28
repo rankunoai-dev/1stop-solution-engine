@@ -1158,6 +1158,13 @@
   cursor: help;
 }
 
+.md-citation a,
+.sources-panel__title a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .feedback-bar__controls {
   display: inline-flex;
   align-items: center;

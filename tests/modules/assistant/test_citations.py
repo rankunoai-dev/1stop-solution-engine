@@ -157,3 +157,13 @@ class TestDetectAbstain:
     def test_catches_paraphrased_abstentions(self) -> None:
         assert detect_abstain("Sorry, the provided docs do not mention SSO.") is True
         assert detect_abstain("That setting is not covered in the docs.") is True
+
+
+def test_marker_without_a_space_counts_at_the_end_of_a_claim() -> None:
+    text = (
+        "Tracks brands[4].\n- Lists pages[2][3]\n- Uses arr[1] and items[5].name and items[6], too"
+    )
+    assert parse_citation_labels(text) == [2, 3, 4]
+    assert strip_unknown_citations("Tracks brands[9]. See arr[8] here", {1}) == (
+        "Tracks brands. See arr[8] here"
+    )

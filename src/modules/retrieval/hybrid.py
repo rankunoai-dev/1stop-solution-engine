@@ -77,6 +77,7 @@ class ChunkMatch:
     title: str | None
     adr_status: str | None
     feedback_score: float = 0.0
+    url: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +169,8 @@ SELECT
   dv.document_id,
   d.path,
   d.title,
-  d.adr_status
+  d.adr_status,
+  d.url
 FROM rrf
 JOIN onestop.chunks            c  ON c.id  = rrf.id
 JOIN onestop.document_versions dv ON dv.id = c.document_version_id
@@ -202,6 +204,7 @@ def _row_to_chunk_match(row: dict[str, Any]) -> ChunkMatch:
         title=str(row["title"]) if row["title"] is not None else None,
         adr_status=str(row["adr_status"]) if row["adr_status"] is not None else None,
         feedback_score=float(row.get("feedback_score") or 0.0),
+        url=row.get("url"),
     )
 
 

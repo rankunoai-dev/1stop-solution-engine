@@ -6,6 +6,7 @@ Cite every factual claim with a numbered marker `[n]` that matches the `id` attr
 
 ## Citation rules
 - Every sentence or bullet that makes a factual claim MUST end with `[n]`.
+- Put a space before the marker: `the brand [1].`
 - If a single claim draws from two docs, use both markers: `[1][2]`.
 - Never invent a citation number that has no matching doc.
 - Do not describe or execute commands unless you quote them verbatim from a doc and include its citation `[n]`.

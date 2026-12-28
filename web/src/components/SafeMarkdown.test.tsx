@@ -104,4 +104,34 @@ describe('SafeMarkdown', () => {
     expect(container.textContent).toContain('arr[1]')
     expect(container.textContent).toContain('[9]')
   })
+
+  it('links a citation to its document in a new tab', () => {
+    const url = 'https://docs.google.com/document/d/abc/edit'
+    const { container } = render(
+      <SafeMarkdown
+        text="Yes [1], no [2]."
+        citations={[
+          { label: 1, chunk_id: 'a', title: 'Guide', url },
+          { label: 2, chunk_id: 'b', title: 'Card', url: null },
+        ]}
+      />,
+    )
+    const links = container.querySelectorAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', url)
+    expect(links[0]).toHaveAttribute('target', '_blank')
+    expect(container.textContent).toBe('Yes [1], no [2].')
+  })
+
+  it('links a marker that has no space before it at the end of a claim', () => {
+    const url = 'https://github.com/acme/bot/blob/main/README.md'
+    const { container } = render(
+      <SafeMarkdown
+        text={'Tracks brands[1].\nLists pages[1]\nUses arr[1] here'}
+        citations={[{ label: 1, chunk_id: 'a', title: 'Readme', url }]}
+      />,
+    )
+    expect(container.querySelectorAll('a')).toHaveLength(2)
+    expect(container.textContent).toContain('arr[1] here')
+  })
 })

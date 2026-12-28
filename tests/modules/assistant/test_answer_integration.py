@@ -60,6 +60,9 @@ def _fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(answer, "cost_usd", lambda *_a: Decimal("0.02"))
 
 
+_URL = "https://github.com/acme/pay/blob/main/pay.md"
+
+
 class _World:
     def __init__(self, conn: AsyncConnection) -> None:
         self.conn = conn
@@ -100,12 +103,13 @@ class _World:
         )
         await self.sql(
             "INSERT INTO onestop.documents"
-            " (id, source_id, space_id, tool_id, path, title, doc_type, restricted)"
-            " VALUES (:i, :src, :s, :t, 'pay.md', 'Payroll key', 'guide', :r)",
+            " (id, source_id, space_id, tool_id, path, title, url, doc_type, restricted)"
+            " VALUES (:i, :src, :s, :t, 'pay.md', 'Payroll key', :url, 'guide', :r)",
             i=doc,
             src=src,
             s=self.space,
             t=self.tool,
+            url=_URL,
             r=restricted,
         )
         await self.sql(
@@ -165,6 +169,8 @@ async def test_search_finds_document_and_records_spend(world: _World) -> None:
     events = await world.ask("when does the payroll key rotate")
 
     assert _of(events, "citation")[0]["path"] == "pay.md"
+    assert _of(events, "citation")[0]["url"] == _URL
+    assert _of(events, "sources")[0]["items"][0]["url"] == _URL
     rows = await world.sql(
         "SELECT status, input_tokens, cost_usd FROM onestop.llm_calls WHERE conversation_id = :c",
         c=events[-1]["conversation_id"],
@@ -198,6 +204,7 @@ async def test_cache_hit_keeps_sources_and_citations(world: _World) -> None:
     assert hit[-1]["cache_hit"] is True
     assert _of(hit, "sources")[0]["items"][0]["tool"] == "Payroll"
     assert _of(hit, "citation")[0]["chunk_id"] == str(world.chunk)
+    assert _of(hit, "citation")[0]["url"] == _URL
     cited = await world.sql(
         "SELECT chunk_id FROM onestop.citations WHERE message_id = CAST(:m AS uuid)",
         m=hit[-1]["message_id"],

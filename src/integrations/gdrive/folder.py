@@ -74,6 +74,15 @@ class GDriveContentProvider:
         """Return the sorted file names."""
         return sorted(self._load())
 
+    def web_url(self, path: str) -> str | None:
+        """Return the address that opens *path* in Google Drive."""
+        file = self._load().get(path)
+        if file is None:
+            return None
+        if file.mime_type == _GOOGLE_DOC_MIME:
+            return f"https://docs.google.com/document/d/{file.id}/edit"
+        return f"https://drive.google.com/file/d/{file.id}/view"
+
     def read_file(self, path: str) -> str | None:
         """Return the text of *path*, or ``None`` if there is no such file."""
         file = self._load().get(path)

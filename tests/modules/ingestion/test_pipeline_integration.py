@@ -174,6 +174,23 @@ class TestSyncSourceIntegration:
         ).fetchall()
         assert len(versions) == 1
 
+    async def test_urls_are_stored_also_for_unchanged_files(self, db_conn: AsyncConnection) -> None:
+        """A document gets the address its provider reports at every sync."""
+
+        class _LinkedProvider(_FakeProvider):
+            def web_url(self, path: str) -> str:
+                return f"https://github.com/acme/bot/blob/{self._revision}/{path}"
+
+        space_id, tool_id = await _create_space_and_tool(db_conn)
+        source_id = await _create_source(db_conn, space_id, tool_id)
+        for revision in ("rev1", "rev2"):
+            provider = _LinkedProvider(revision, {"README.md": "# Same text"})
+            await sync_source(db_conn, source_id, provider, _FakeEmbedder())
+            url = await db_conn.scalar(
+                sa.select(t_documents.c.url).where(t_documents.c.source_id == source_id)
+            )
+            assert url == f"https://github.com/acme/bot/blob/{revision}/README.md"
+
     async def test_unchanged_file_skipped(self, db_conn: AsyncConnection) -> None:
         """Re-syncing with identical content increments files_unchanged."""
         space_id, tool_id = await _create_space_and_tool(db_conn)
