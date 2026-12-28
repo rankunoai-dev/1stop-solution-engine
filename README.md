@@ -48,8 +48,8 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Login: the worker starts with the API and sends the codes; limits on wrong tries hold; people in `ALLOWED_EMAILS` get an account at first login; logins and admin changes are in the audit log | Dec 2026 |
 | Sync: reads eight files at a time and embeds all changes in one run; can be repeated; hides deleted documents; applies `restricted` marks; public repositories work without a token, private ones with `GITHUB_TOKEN` | Dec 2026 |
 | Secret scan of every document with gitleaks before it is stored; files with secrets go to quarantine; no scan, no sync | Dec 2026 |
-| Tool list import from a CSV upload, or from an Excel file or Google Sheet in Google Drive (Drive tested only with a stand-in); Sources page to add repositories and Drive folders and to start syncs | Dec 2026 |
-| Documents from a Google Drive folder: Google Docs and Markdown files are synced like a repository, with the same secret scan (tested only with a stand-in for Google) | Dec 2026 |
+| Tool list import from a CSV upload, or from an Excel file or Google Sheet in Google Drive (the import from Drive is tested only with a stand-in); Sources page to add repositories and Drive folders and to start syncs | Dec 2026 |
+| Documents from a Google Drive folder: Google Docs and Markdown files are synced like a repository, with the same secret scan (tested with a real folder and one Markdown file) | Dec 2026 |
 | Chat: strict tool filter, wrong source numbers removed while the answer is typed, answers finished and saved after the page is closed, chat history, a clear message when the AI provider is busy | Dec 2026 |
 | Ratings change the search order; spending caps can be changed while the app runs (API only), with alerts by email | Dec 2026 |
 | Tool cards: all nine fields can be edited, published cards can be edited again and are searchable | Dec 2026 |

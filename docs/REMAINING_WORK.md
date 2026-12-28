@@ -12,7 +12,7 @@ This document lists what is not built, not connected, not good enough yet, or no
 
 | # | Item | Why it matters | Section |
 | --- | --- | --- | --- |
-| 1 | The Google Drive import has never run against the real sheet or folder in this branch | The tool list cannot be trusted to update itself yet | 2.1 |
+| 1 | The Google Drive import of the tool list has never run against the real sheet | The tool list cannot be trusted to update itself yet | 2.1 |
 | 2 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
 | 3 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
 
@@ -23,7 +23,8 @@ This document lists what is not built, not connected, not good enough yet, or no
 **What works.** The app downloads an Excel file or a Google Sheet from a Drive folder, creates and updates tools and their GitHub sources, and starts a sync for new repositories. It runs once a week or from the Sources page, and skips a file that has not changed. A CSV file can also be uploaded on the Sources page. The Google Docs and Markdown files in a Drive folder can be synced into the search as well.
 
 **What is missing**
-- **A test with the real sheet and a real folder.** Both were only tested with a stand-in for Google Drive. It needs a Google service account with the sheet shared to it, and the settings `GDRIVE_SERVICE_ACCOUNT_JSON_B64`, `GDRIVE_REGISTRY_FOLDER_ID` and `GDRIVE_REGISTRY_FILE_NAME`.
+- **A test with a real Google Doc.** A real folder with one Markdown file was synced and searched. The export of a Google Doc was only tested with a stand-in.
+- **A test with the real sheet.** It was only tested with a stand-in for Google Drive. It needs a Google service account with the sheet shared to it, and the settings `GDRIVE_SERVICE_ACCOUNT_JSON_B64`, `GDRIVE_REGISTRY_FOLDER_ID` and `GDRIVE_REGISTRY_FILE_NAME`.
 - **Column names.** Common names are understood. The names in the real sheet still have to be checked.
 - **Tools removed from the sheet.** They stay in the app.
 - **Other documents in Drive.** Subfolders, PDFs, Word files, slides and sheets are not indexed. Markdown files over 1 MiB are skipped.
@@ -79,7 +80,7 @@ A test of the running app covered 42 questions and actions on two small public r
 | --- | --- |
 | Email from RankUno's own address | A login code and a spending alert were sent through a personal Gmail account. |
 | Answers from Anthropic | The request reached the service, but the account had no credit. Anthropic gives that error for faulty requests too, so it proves only that the key and address work. The request format matches Anthropic's documentation. |
-| Google Drive | A stand-in for Google Drive |
+| Tool list and Google Docs from the real Google Drive | A stand-in for Google Drive. The sign-in and a Markdown file worked with the real one. |
 | The new CI file on GitHub | The same checks, run on a laptop. The branch has not been pushed. |
 | Railway, and the Supabase connection pooler | Docker on a laptop, with its own Postgres |
 | Load with a real AI model or on the real server | 100 users at once on a laptop, with a stand-in AI model |
