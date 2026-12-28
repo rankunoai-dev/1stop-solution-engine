@@ -149,6 +149,7 @@ export function AdminSyncPage() {
     setSyncingAll(true)
     setError(null)
     setNotice(null)
+    setImportIssues([])
     try {
       const res = await api.syncAll()
       setNotice(
@@ -167,6 +168,7 @@ export function AdminSyncPage() {
     setSyncingIds((prev) => new Set(prev).add(sourceId))
     setError(null)
     setNotice(null)
+    setImportIssues([])
     try {
       await api.syncSource(sourceId)
       setNotice('Sync started. Press Refresh to see the result, or open Jobs.')
@@ -270,7 +272,7 @@ export function AdminSyncPage() {
         )}
 
         {importIssues.length > 0 && (
-          <ul className="form-error">
+          <ul className="form-error" style={{ paddingLeft: 20 }}>
             {importIssues.map((issue) => (
               <li key={issue}>{issue}</li>
             ))}
@@ -419,7 +421,7 @@ export function AdminSyncPage() {
               <tbody>
                 {sources.map((src) => (
                   <tr key={src.id}>
-                    <td>{src.tool_name ?? '—'}</td>
+                    <td>{src.tool_name ?? (src.kind === 'drive_registry' ? 'Tool list (CSV or Google Drive)' : '—')}</td>
                     <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8125rem' }}>{src.kind}</td>
                     <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8125rem' }}>{fmtLocator(src)}</td>
                     <td>

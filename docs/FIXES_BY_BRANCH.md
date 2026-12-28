@@ -237,7 +237,7 @@ The pool size is unchanged: 5 connections, growing to 15 when busy. What changed
 **What it affects**
 - **Database:** `tools`, `sources` and the import snapshots.
 - **Tools page and tool filter in chat:** imported tools appear there.
-- Nothing downloads the file from Google Drive yet. See the second document.
+- The download from Google Drive was added later. See section 7.
 
 ### 3.11 `feat-ranking-caps-feedback`
 
@@ -340,3 +340,29 @@ Five files conflict when the branches are merged separately. The combined branch
 | `LLM_PROVIDER`, `LLM_MODEL` and the API key | Required for Anthropic and Gemini |
 | SMTP settings | Required, because login codes are sent by email |
 | `ONESTOP_RUN_WORKER` | Leave unset, unless a separate worker runs |
+
+## 7. Later additions: `aadish/team-best-of-all`
+
+This branch starts from the combined branch and adds the best parts of the versions by Aditi and Khushi, plus corrections found while comparing them (28 December 2026).
+
+| Problem | Fix | Also affects |
+| --- | --- | --- |
+| Files were read and indexed one after another. | Eight files are read at a time, and the embedding model runs once for all changed files. | Syncs of all sources |
+| Outside production, files were let through when the secret scanner was missing. | A missing scanner now blocks. In development, a simple built-in scanner is used instead. | Local setups without gitleaks |
+| With one tool chosen, the chat could still answer from other tools. | Only the chosen tool is searched. If nothing is found, the page says which tool was searched. | Saved answers from before are not reused |
+| Source numbers that do not exist were shown while the answer was typed. | They are removed before the text is shown. | Chat page |
+| An answer was lost when the user closed the page. | The answer is finished and saved in the background. | Chat history, spending records |
+| The login cookie was not marked secure on HTTPS in development. | It is, whenever the visitor uses HTTPS. | Login |
+| Nothing downloaded the tool list from Google Drive. | A service account reads an Excel file or Google Sheet every week. | Tools, sources, weekly job |
+| There was no page to add tools and repositories. | The Sources page adds them, imports a CSV file and starts syncs. | Audit log |
+| Only five of the nine fields of a tool card could be edited. | All nine can be edited. | Tool cards in search |
+| Groq could not be used. | A Groq adapter was added. | `LLM_PROVIDER`, `GROQ_API_KEY` |
+
+New Python packages: `openpyxl` and `cryptography`. There are no new database migrations.
+
+| Check | Result |
+| --- | --- |
+| Python tests without a database | 939 pass |
+| Python integration tests | 171 pass |
+| Web app tests | 65 pass |
+| Type checks, lint, layer rules and web build | Pass |

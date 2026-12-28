@@ -3,8 +3,8 @@
 | | |
 | --- | --- |
 | **Prepared by** | Aadish Sonawane |
-| **Date** | 24 December 2026 |
-| **Applies to** | `aadish/all-fixes-combined` |
+| **Date** | 28 December 2026 |
+| **Applies to** | `aadish/team-best-of-all` |
 
 This document lists what is not built, not connected, not good enough yet, or not tested. The finished work is in [FIXES_BY_BRANCH.md](FIXES_BY_BRANCH.md).
 
@@ -13,8 +13,8 @@ This document lists what is not built, not connected, not good enough yet, or no
 | # | Item | Why it matters | Section |
 | --- | --- | --- | --- |
 | 1 | Sending a real login email has never been tested | Nobody can log in without it | 5 |
-| 2 | No page to add a GitHub repository or import the tool list | Today both need direct work in the database | 2.1, 2.2 |
-| 3 | Google Drive download is not built | The tool list cannot update itself | 2.1 |
+| 2 | The Google Drive import has never run against the real sheet | The tool list cannot be trusted to update itself yet | 2.1 |
+| 3 | The Docker image of this branch has not been built | Two new Python packages were added | 5 |
 | 4 | Private GitHub repositories are untested | Company repositories are usually private | 2.2 |
 | 5 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
 | 6 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
@@ -23,27 +23,20 @@ This document lists what is not built, not connected, not good enough yet, or no
 
 ### 2.1 Google Drive and the tool list
 
-**What works.** Given CSV content, the app creates and updates tools and their GitHub sources.
+**What works.** The app downloads an Excel file or a Google Sheet from a Drive folder, creates and updates tools and their GitHub sources, and starts a sync for new repositories. It runs once a week or from the Sources page, and skips a file that has not changed. A CSV file can also be uploaded on the Sources page.
 
 **What is missing**
-- **Download.** Nothing connects to Google Drive. It needs:
-  1. a Google service account, with the sheet shared to it
-  2. settings for the key and the file id
-  3. code that downloads the sheet as CSV
-  4. the exact column names of the real sheet, to check them against the importer
-- **Schedule.** No weekly import is set up.
-- **Upload page.** There is no page or API endpoint to upload a CSV file by hand.
-- **The `onestop sync-now` command.** It starts an import without any data, so the job always fails.
-- **File types.** Excel files cannot be read, only CSV content.
-- **Documents in Drive.** Only the tool list was planned for this step. Google Docs and PDFs are not indexed.
+- **A test with the real sheet.** It was only tested with a stand-in for Google Drive. It needs a Google service account with the sheet shared to it, and the settings `GDRIVE_SERVICE_ACCOUNT_JSON_B64`, `GDRIVE_REGISTRY_FOLDER_ID` and `GDRIVE_REGISTRY_FILE_NAME`.
+- **Column names.** Common names are understood. The names in the real sheet still have to be checked.
+- **Tools removed from the sheet.** They stay in the app.
+- **Documents in Drive.** Only the tool list is read. Google Docs and PDFs are not indexed.
 
 ### 2.2 GitHub
 
 **What works.** A public repository was synced for real, without a token. New, changed and deleted files are recognised.
 
 **What is missing**
-- **Sources page.** No page or API endpoint adds, changes or removes a repository. A source comes only from the CSV import or the database.
-- **"Sync now" button.** The API endpoint exists, but no page in the web app uses it.
+- **Changing or removing a source.** The Sources page can add and sync repositories, but not edit or remove them.
 - **Private repositories.** The code for a token is there, but it was never tried with a real token and a private repository.
 - **Updates.** Syncs run once a week or on request. A push to GitHub does not start one.
 - **Request limit.** Without a token, GitHub allows 60 requests an hour, about one per file.
@@ -75,7 +68,6 @@ A test of the running app covered 42 questions and actions on two small public r
 | --- | --- | --- |
 | **Follow-up questions search badly.** Only the new message is used for the search. | "And on production?" failed. | Add the previous question to the search text. |
 | **Outdated documents are trusted.** | An answer said 10 results, as the old document did. | Correct the document, or give newer documents priority. |
-| **"Filter by tool" is only a preference.** | Answers can still use other tools. This is the current design. | Decide if it should be a strict filter. |
 | **No automatic retry.** | When the AI provider is busy, the user sees an error. | Retry once or twice after a short wait. |
 | **Very long questions give the wrong message.** | Over 4,000 characters shows "Connection error". | Say that the question is too long. |
 | **The relevance limit is probably too low (0.35).** | Unrelated questions scored up to 0.54, a relevant one 0.79. | Set it with a larger set of real questions. |
@@ -90,6 +82,9 @@ A test of the running app covered 42 questions and actions on two small public r
 | --- | --- |
 | Sending a real email (login codes and alerts) | The sending code, with a stand-in mail server. In the live test, codes were read from the database. |
 | Answers from Anthropic | The request reached the service, but the account had no credit. |
+| Answers from Groq | Stand-in replies only. No real key was used. |
+| Google Drive | A stand-in for Google Drive |
+| The Docker image of this branch | The app was started directly on a laptop, with a real database |
 | Railway, and the Supabase connection pooler | Docker on a laptop, with its own Postgres |
 | Load with a real AI model or on the real server | 100 users at once on a laptop, with a stand-in AI model |
 | Large repositories | The largest real sync had 4 documents. |

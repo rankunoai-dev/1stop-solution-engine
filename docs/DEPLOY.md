@@ -71,6 +71,9 @@ committed to the repository.
 | `OLLAMA_BASE_URL` | URL of the Ollama server (only when `LLM_PROVIDER=ollama`) | `http://your-ollama-host:11434` |
 | `ANTHROPIC_API_KEY` | Anthropic API key (only when `LLM_PROVIDER=anthropic`) **(secret)** | From console.anthropic.com |
 | `GEMINI_API_KEY` | Google Gemini API key (only when `LLM_PROVIDER=gemini`) **(secret)** | From aistudio.google.com |
+| `GDRIVE_SERVICE_ACCOUNT_JSON_B64` | Google service account key, base64-encoded **(secret)** | Optional. Share the tool list with the service account. |
+| `GDRIVE_REGISTRY_FOLDER_ID` | Drive folder that holds the tool list | Optional, from the folder address |
+| `GDRIVE_REGISTRY_FILE_NAME` | Name of the Excel file or Google Sheet | Optional |
 | `GROQ_API_KEY` | Groq API key (only when `LLM_PROVIDER=groq`) **(secret)** | From console.groq.com |
 | `SPEND_CAP_DAY_USD` | Daily LLM spend limit in USD | `1.00` |
 | `SPEND_CAP_MONTH_USD` | Monthly LLM spend limit in USD | `10.00` |
