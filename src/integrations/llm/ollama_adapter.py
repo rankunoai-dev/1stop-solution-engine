@@ -28,6 +28,7 @@ from typing import Any
 import httpx
 
 from src.core.errors import IntegrationError
+from src.integrations.llm._stream import estimate_tokens, read_lines
 from src.integrations.llm.base import Delta, Message, Usage
 from src.integrations.llm.pricing import cost_usd
 
@@ -164,26 +165,15 @@ class OllamaAdapter:
                     except httpx.HTTPStatusError as exc:
                         raise IntegrationError("ollama", str(exc)) from exc
 
-                    # BP-06: enforce a real per-line timeout while awaiting each token
-                    # so a silent mid-stream hang aborts after 10s instead of waiting
-                    # for the full outer timeout.  The first line may wait for the
-                    # model to load.
-                    line_iter = response.aiter_lines().__aiter__()
-                    line_timeout = _FIRST_TOKEN_TIMEOUT_S
-                    while True:
-                        try:
-                            async with asyncio.timeout(line_timeout):
-                                line = await anext(line_iter)
-                        except StopAsyncIteration:
-                            break
-                        except TimeoutError as exc:
-                            msg = f"No token received for {line_timeout}s; stream timeout"
-                            raise IntegrationError("ollama", msg) from exc
-
-                        line_timeout = _NEXT_TOKEN_TIMEOUT_S
-                        if not line:
-                            continue
-
+                    # BP-06: a silent hang aborts after a few seconds instead of
+                    # waiting for the full limit.  The first line may wait for
+                    # the model to load.
+                    async for line in read_lines(
+                        "ollama",
+                        response,
+                        first_timeout_s=_FIRST_TOKEN_TIMEOUT_S,
+                        next_timeout_s=_NEXT_TOKEN_TIMEOUT_S,
+                    ):
                         try:
                             chunk: dict[str, Any] = json.loads(line)
                         except json.JSONDecodeError as exc:
@@ -208,24 +198,11 @@ class OllamaAdapter:
             raise IntegrationError("ollama", str(exc)) from exc
 
     async def count_tokens(self, messages: list[Message]) -> int:
-        """Estimate input token count using a word-count heuristic.
+        """Estimate the input tokens without a round trip to Ollama.
 
-        Uses the formula ``word_count × 4 // 3`` (approximately 1.3 tokens
-        per word) to avoid making a round-trip to Ollama just for estimation.
-        Exact counts are captured from the streaming response and available
-        via ``get_usage()`` after the stream completes.
-
-        **BP-04 WARNING:** This heuristic is 20–40% inaccurate on code/JSON/CJK
-        content. Consider exact tokenization via Ollama or a dedicated tokenizer
-        for paid providers where reservation accuracy matters.
-
-        Args:
-            messages: Messages whose combined token count to estimate.
-
-        Returns:
-            Estimated token count (integer; may be 0 for empty messages).
+        Exact counts are available from ``get_usage()`` after the stream.
         """
-        return sum(len(m.content.split()) * 4 // 3 for m in messages)
+        return estimate_tokens(messages)
 
     async def get_usage(self) -> Usage:
         """Return usage captured from the most recent ``stream()`` call.

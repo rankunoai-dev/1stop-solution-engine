@@ -123,6 +123,7 @@ class TestProductionBoot:
         [
             (LLMProvider.ANTHROPIC, "anthropic_api_key", "ANTHROPIC_API_KEY"),
             (LLMProvider.GEMINI, "gemini_api_key", "GEMINI_API_KEY"),
+            (LLMProvider.GROQ, "groq_api_key", "GROQ_API_KEY"),
         ],
     )
     def test_paid_provider_requires_its_key(self, provider, key_field, key_name):

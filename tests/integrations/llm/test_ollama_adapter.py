@@ -271,8 +271,8 @@ class TestConcurrentState:
             def raise_for_status(self) -> None:
                 return None
 
-            async def aiter_lines(self):  # type: ignore[no-untyped-def]
-                yield json.dumps({"message": {"content": "first"}})
+            async def aiter_text(self):  # type: ignore[no-untyped-def]
+                yield json.dumps({"message": {"content": "first"}}) + "\n"
                 await asyncio.sleep(5)
 
         @asynccontextmanager
@@ -290,7 +290,7 @@ class TestConcurrentState:
         with (
             respx.mock,
             patch.object(adapter._client, "stream", fake_stream),
-            patch("src.integrations.llm.ollama_adapter.asyncio.timeout", short_timeout),
+            patch("src.integrations.llm._stream.asyncio.timeout", short_timeout),
         ):
             respx.get("http://localhost:11434/api/tags").mock(
                 return_value=httpx.Response(200, json={"models": [{"name": "qwen2.5:32b"}]})

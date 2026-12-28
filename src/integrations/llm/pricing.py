@@ -40,6 +40,10 @@ _PRICES: dict[str, tuple[str, str]] = {
     "gemini-3.6-flash": ("1.50", "7.50"),
     # Half price until 2026-12-31; the full price keeps the cap on the safe side.
     "gemini-3.8-flash": ("1.50", "7.50"),
+    # Groq, checked 2026-12-28: https://console.groq.com/docs/models
+    "openai/gpt-oss-20b": ("0.17", "0.36"),
+    "openai/gpt-oss-120b": ("0.33", "0.71"),
+    "qwen/qwen3.8-27b": ("0.80", "4.00"),
     # Retired models, kept so old llm_calls rows can be repriced
     "claude-3-haiku-20240307": ("0.25", "1.25"),
     "claude-3-5-haiku-20241022": ("0.80", "4.00"),

@@ -31,6 +31,7 @@ class LLMProvider(StrEnum):
     OLLAMA = "ollama"
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
+    GROQ = "groq"
 
 
 class OneStopSettings(Settings):
@@ -144,6 +145,7 @@ class OneStopSettings(Settings):
         provider_keys = {
             LLMProvider.ANTHROPIC: ("ANTHROPIC_API_KEY", self.anthropic_api_key),
             LLMProvider.GEMINI: ("GEMINI_API_KEY", self.gemini_api_key),
+            LLMProvider.GROQ: ("GROQ_API_KEY", self.groq_api_key),
         }
         if self.llm_provider in provider_keys:
             name, key = provider_keys[self.llm_provider]

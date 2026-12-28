@@ -74,6 +74,7 @@ class Settings(BaseSettings):
 
     # -- LLM providers -----------------------------------------------------
     gemini_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
 

@@ -345,10 +345,11 @@ def _build_doc_user_message(
 
 
 def _build_provider(settings: OneStopSettings) -> LLMProviderProtocol:
-    """Return the configured LLM provider adapter (Ollama, Anthropic, or Gemini)."""
+    """Return the configured LLM provider adapter (Ollama, Anthropic, Gemini or Groq)."""
     from src.core.errors import ConfigurationError  # noqa: PLC0415
     from src.integrations.llm.anthropic_adapter import AnthropicAdapter  # noqa: PLC0415
     from src.integrations.llm.gemini_adapter import GeminiAdapter  # noqa: PLC0415
+    from src.integrations.llm.groq_adapter import GroqAdapter  # noqa: PLC0415
 
     if settings.llm_provider == LLMProvider.OLLAMA:
         model = settings.llm_model or "llama3.2"
@@ -369,6 +370,13 @@ def _build_provider(settings: OneStopSettings) -> LLMProviderProtocol:
             raise ConfigurationError("GEMINI_API_KEY is required for LLM_PROVIDER=gemini")
         return GeminiAdapter(
             api_key=settings.gemini_api_key.get_secret_value(),
+            model=paid_model,
+        )
+    if settings.llm_provider == LLMProvider.GROQ:
+        if settings.groq_api_key is None:
+            raise ConfigurationError("GROQ_API_KEY is required for LLM_PROVIDER=groq")
+        return GroqAdapter(
+            api_key=settings.groq_api_key.get_secret_value(),
             model=paid_model,
         )
     msg = f"LLM provider {settings.llm_provider!r} is not yet supported."  # type: ignore[unreachable]

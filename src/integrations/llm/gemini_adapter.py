@@ -16,6 +16,7 @@ import httpx
 
 from src.core.errors import IntegrationError
 from src.integrations.llm._errors import raise_for_api_error
+from src.integrations.llm._stream import estimate_tokens, read_lines
 from src.integrations.llm.base import Delta, Message, Usage
 from src.integrations.llm.pricing import cost_usd
 
@@ -98,7 +99,7 @@ class GeminiAdapter:
                 "POST", url, params=params, headers=headers, json=payload
             ) as resp:
                 await raise_for_api_error("gemini", resp)
-                async for line in resp.aiter_lines():
+                async for line in read_lines("gemini", resp):
                     if not line.startswith("data: "):
                         continue
                     raw = line[6:].strip()
@@ -131,9 +132,8 @@ class GeminiAdapter:
             self._usage_counts.set((in_tokens, out_tokens))
 
     async def count_tokens(self, messages: list[Message]) -> int:
-        """Estimate input token count (~4 chars/token heuristic)."""
-        total_chars = sum(len(m.content) for m in messages)
-        return max(1, total_chars // 4) if total_chars else 0
+        """Estimate the input token count."""
+        return estimate_tokens(messages)
 
     async def get_usage(self) -> Usage:
         """Return token counts and computed USD cost for the last stream."""
