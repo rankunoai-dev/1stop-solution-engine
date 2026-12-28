@@ -4,7 +4,7 @@
 | --- | --- |
 | **Prepared by** | Aadish Sonawane |
 | **Date** | 28 December 2026 |
-| **Applies to** | `aadish/team-best-of-all` |
+| **Applies to** | `aadish/r1-integration` |
 
 This document lists what is not built, not connected, not good enough yet, or not tested. The finished work is in [FIXES_BY_BRANCH.md](FIXES_BY_BRANCH.md).
 

@@ -341,7 +341,7 @@ Five files conflict when the branches are merged separately. The combined branch
 | SMTP settings | Required, because login codes are sent by email |
 | `ONESTOP_RUN_WORKER` | Leave unset, unless a separate worker runs |
 
-## 7. Later additions: `aadish/team-best-of-all`
+## 7. Later additions: `aadish/r1-integration`
 
 This branch starts from the combined branch and adds the best parts of the versions by Aditi, Khushi and Anaya, plus corrections found while comparing them (28 December 2026).
 
