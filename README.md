@@ -66,7 +66,7 @@ This section lists only what works (SDLC Step 8). The app runs in Docker on a la
 
 | Email | Sent to | When | Status |
 | :-- | :-- | :-- | :-- |
-| Login code | The person logging in | At every login request | Works |
+| Login code | The person logging in | At every login request in production; in development the code is only printed in the app's log | Works |
 | Spending alert | All active admins | At 50, 80 and 95 percent of the daily or monthly limit | Works |
 | Weekly sync summary | Everyone in the organisation | After every weekly sync | **Planned, not built yet** |
 
