@@ -46,6 +46,7 @@ This document lists what is not built, not connected, not good enough yet, or no
 | Automatic drafting of tool cards by AI | The code exists, but nothing calls it. Cards are filled in by hand. |
 | Reading a tool's details from its repository (manifest) | The code exists, but nothing calls it. |
 | Review links for card owners | Links can be created and checked in code. No page or email uses them. |
+| Weekly email to everyone after the weekly sync | Not built. The weekly sync runs, but it sends no email. |
 | Email when a file is put in quarantine | Not built. Admins must open the Quarantine page. |
 | Accepting a false alarm in quarantine | "Resolve" only closes the entry. The file stays out, and is flagged again at the next sync, until the text itself changes. |
 | Form to change spending caps | API only |

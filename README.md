@@ -48,6 +48,16 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 
 Nothing user-facing runs yet. This section lists only what works (SDLC Step 8).
 
+## Emails
+
+1Stop sends email through Gmail (`smtp.gmail.com`, port 587) with a Google app password. The settings are `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`.
+
+| Email | Sent to | When | Status |
+| :-- | :-- | :-- | :-- |
+| Login code | The person logging in | At every login request | Works |
+| Spending alert | All active admins | At 50, 80 and 95 percent of the daily or monthly limit | Works |
+| Weekly sync summary | Everyone in the organisation | After every weekly sync | **Planned, not built yet** |
+
 ### Development setup (Windows)
 
 Requires Python 3.11+.
