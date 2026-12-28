@@ -11,8 +11,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from pydantic import SecretStr
 
+from src.core.config import Environment
+from src.integrations.security.gitleaks import GitleaksRunner
+from src.integrations.security.regex_scanner import RegexSecretScanner
 from src.modules.ingestion.sync import (
     SYNC_SOURCE_KIND,
+    _build_scanner,
     _prefetch_provider,
     _sync_github,
     enqueue_sync_source,
@@ -192,7 +196,7 @@ class TestPrefetchAndOffTransactionSync:
                 return_value=fake_settings,
             ),
             patch("src.integrations.github.client.GitHubContentProvider"),
-            patch("src.integrations.embeddings.fastembed_local.FastEmbedLocal"),
+            patch("src.integrations.embeddings.fastembed_local.get_embedder"),
             patch("src.modules.ingestion.sync.asyncio.to_thread", side_effect=fake_to_thread),
             patch("src.modules.platform.db.transaction", side_effect=lambda: FakeTx()),
             patch("src.modules.ingestion.pipeline.sync_source", side_effect=fake_sync_source),
@@ -227,3 +231,24 @@ class TestPrefetchAndOffTransactionSync:
             await _sync_github(source_id, source)
 
         mock_tx.assert_not_called()
+
+
+class TestBuildScanner:
+    def _scanner(self, environment: Environment, *, installed: bool) -> object:
+        settings = MagicMock(environment=environment)
+        with patch(
+            "src.integrations.security.gitleaks.shutil.which",
+            return_value="gitleaks" if installed else None,
+        ):
+            return _build_scanner(settings)
+
+    def test_gitleaks_is_used_when_installed(self):
+        assert isinstance(self._scanner(Environment.DEVELOPMENT, installed=True), GitleaksRunner)
+
+    def test_production_never_falls_back(self):
+        assert isinstance(self._scanner(Environment.PRODUCTION, installed=False), GitleaksRunner)
+
+    def test_development_falls_back_to_the_simple_scanner(self):
+        assert isinstance(
+            self._scanner(Environment.DEVELOPMENT, installed=False), RegexSecretScanner
+        )

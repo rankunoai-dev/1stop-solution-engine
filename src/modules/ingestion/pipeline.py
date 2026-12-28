@@ -31,6 +31,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.integrations.embeddings.base import Embedder
+from src.integrations.security.gitleaks import GitleaksFinding
 from src.modules.assistant.cache import invalidate_for_chunks
 from src.modules.ingestion.chunker import chunk_document
 from src.modules.ingestion.doc_types import (
@@ -42,15 +43,18 @@ from src.modules.ingestion.doc_types import (
     extract_title,
 )
 from src.modules.ingestion.onestop_yaml import OneStopYaml, ParseError
+from src.modules.platform.audit import record as record_audit
 from src.modules.platform.tables import (
     t_chunks,
     t_document_versions,
     t_documents,
     t_quarantine_items,
     t_sources,
+    t_tools,
 )
 
 __all__ = [
+    "MAX_PARALLEL_READS",
     "ContentProvider",
     "FileClassification",
     "NullScanner",
@@ -64,6 +68,9 @@ __all__ = [
 ]
 
 _logger = logging.getLogger(__name__)
+
+# Files read at the same time.  Enough to be quick, few enough for GitHub.
+MAX_PARALLEL_READS = 8
 
 
 # ---------------------------------------------------------------------------
@@ -79,13 +86,8 @@ class SourceFile:
     content: str
 
 
-@dataclass(frozen=True)
-class ScanHit:
-    """A secret detected by the scanner in a file."""
-
-    path: str
-    rule_id: str
-    line: int | None = None
+# A secret found in a file: path, rule and line, never the secret itself.
+ScanHit = GitleaksFinding
 
 
 @dataclass
@@ -176,7 +178,14 @@ def _partition_by_scan(
 
     Files with at least one hit are excluded from clean; their hits are
     accumulated in the returned list.  Files not in *content_map* are skipped.
+    A scanner with ``scan_batch`` gets all files in one call.
     """
+    scan_batch = getattr(scanner, "scan_batch", None)
+    if callable(scan_batch):
+        batch_hits = cast(list[ScanHit], scan_batch({p: content_map.get(p, "") for p in paths}))
+        dirty = {hit.path for hit in batch_hits}
+        return [p for p in paths if p not in dirty], batch_hits
+
     clean: list[str] = []
     hits: list[ScanHit] = []
     for path in paths:
@@ -523,9 +532,9 @@ async def _mark_deleted_docs(
 
 
 async def _update_source_revision(
-    conn: AsyncConnection, source_id: uuid.UUID, revision: str
+    conn: AsyncConnection, source_id: uuid.UUID, revision: str, cfg: OneStopYaml
 ) -> None:
-    """Stamp *revision* and the current time onto the source row."""
+    """Stamp *revision*, the time and the ``1stop.yaml`` settings onto the source row."""
     await conn.execute(
         sa.update(t_sources)
         .where(t_sources.c.id == source_id)
@@ -534,6 +543,7 @@ async def _update_source_revision(
             last_synced_at=datetime.now(UTC),
             status="active",
             status_detail=None,
+            onestop_yaml=cfg.model_dump(),
         )
     )
 
@@ -602,20 +612,36 @@ async def sync_source(
     all_paths = await asyncio.to_thread(provider.list_paths)
     indexable = _select_indexable(all_paths, cfg)
 
-    # Step 4 — fetch content
-    content_map: dict[str, str] = {}
-    for path in indexable:
-        text = await asyncio.to_thread(provider.read_file, path)
-        if text is not None:
-            content_map[path] = text
+    # Step 4 — fetch content, a few files at a time
+    gate = asyncio.Semaphore(MAX_PARALLEL_READS)
+
+    async def _read(path: str) -> str | None:
+        async with gate:
+            return await asyncio.to_thread(provider.read_file, path)
+
+    texts = await asyncio.gather(*(_read(path) for path in indexable))
+    content_map = {
+        path: text for path, text in zip(indexable, texts, strict=True) if text is not None
+    }
 
     # Step 4b — secret gate
-    # In a thread: gitleaks starts one process per file and would block the API.
+    # In a thread: gitleaks runs as a separate process and would block the API.
     clean_paths, scan_hits = await asyncio.to_thread(
         _partition_by_scan, list(content_map), content_map, scanner
     )
     for hit in scan_hits:
         await _record_quarantine(conn, space_id, source_id, hit)
+    if scan_hits:
+        await record_audit(
+            conn,
+            action="ingestion.quarantined",
+            target=f"source:{source_id}",
+            detail={
+                "count": len(scan_hits),
+                "files": sorted({hit.path for hit in scan_hits}),
+                "rules": sorted({hit.rule_id for hit in scan_hits}),
+            },
+        )
 
     # Step 5 — load existing doc state
     existing = await _load_existing_docs(conn, source_id)
@@ -623,6 +649,7 @@ async def sync_source(
     result = SyncResult(files_quarantined=len(scan_hits))
     retired_chunk_ids: list[uuid.UUID] = []
     reflagged_chunk_ids: list[uuid.UUID] = []
+    changed: list[tuple[str, FileClassification, list[Any]]] = []
 
     for path in clean_paths:
         content = content_map[path]
@@ -643,8 +670,22 @@ async def sync_source(
             continue
 
         meta = classify_file_meta(path, content, cfg)
+        changed.append((path, meta, list(chunk_document(content, meta.doc_type))))
+
+    # One embedding call for all changed files is much faster than one per file.
+    all_texts = [chunk.text for _, _, chunks in changed for chunk in chunks]
+    all_vectors = await asyncio.to_thread(embedder.embed, all_texts) if all_texts else []
+    next_vector = 0
+
+    for path, meta, raw_chunks in changed:
+        vectors = all_vectors[next_vector : next_vector + len(raw_chunks)]
+        next_vector += len(raw_chunks)
+        content = content_map[path]
+        existing_entry = existing.get(path)
         doc_id = await _upsert_document(conn, source_id, space_id, tool_id, path, meta)
-        version_id = await _insert_version(conn, doc_id, current_rev, h, content)
+        version_id = await _insert_version(
+            conn, doc_id, current_rev, _content_hash(content), content
+        )
 
         # Point the document at the new version immediately so it is queryable
         await conn.execute(
@@ -652,10 +693,6 @@ async def sync_source(
             .where(t_documents.c.id == doc_id)
             .values(current_version_id=version_id, updated_at=sa.text("now()"))
         )
-
-        raw_chunks = chunk_document(content, meta.doc_type)
-        chunk_texts = [c.text for c in raw_chunks]
-        vectors = await asyncio.to_thread(embedder.embed, chunk_texts)
 
         n_inserted = await _insert_chunks(
             conn, space_id, tool_id, version_id, raw_chunks, vectors, embedder.model_name, meta
@@ -684,6 +721,12 @@ async def sync_source(
         await invalidate_for_chunks(conn, stale_chunk_ids)
 
     # Step 7 — stamp source
-    await _update_source_revision(conn, source_id, current_rev)
+    await _update_source_revision(conn, source_id, current_rev, cfg)
+    if cfg.stable is not None:
+        await conn.execute(
+            sa.update(t_tools)
+            .where(t_tools.c.id == tool_id)
+            .values(is_stable=cfg.stable, updated_at=sa.text("now()"))
+        )
 
     return result

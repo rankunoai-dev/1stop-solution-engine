@@ -15,23 +15,24 @@ from src.integrations.security.gitleaks import (
     GitleaksRunner,
     parse_gitleaks_report,
 )
+from src.integrations.security.regex_scanner import RegexSecretScanner
 
 
 class TestParseGitleaksReport:
     def test_empty_and_null_reports_return_empty_list(self) -> None:
-        assert parse_gitleaks_report("", "a.md") == []
-        assert parse_gitleaks_report("   ", "a.md") == []
-        assert parse_gitleaks_report("null", "a.md") == []
-        assert parse_gitleaks_report("[]", "a.md") == []
+        assert parse_gitleaks_report("", {"0.md": "a.md"}) == []
+        assert parse_gitleaks_report("   ", {"0.md": "a.md"}) == []
+        assert parse_gitleaks_report("null", {"0.md": "a.md"}) == []
+        assert parse_gitleaks_report("[]", {"0.md": "a.md"}) == []
 
     def test_parses_findings_with_logical_path(self) -> None:
         raw = json.dumps(
             [
-                {"RuleID": "aws-access-token", "StartLine": 12, "File": "blob.md"},
-                {"RuleID": "generic-api-key", "StartLine": 3},
+                {"RuleID": "aws-access-token", "StartLine": 12, "File": "files/0.md"},
+                {"RuleID": "generic-api-key", "StartLine": 3, "File": "C:\\files\\0.md"},
             ]
         )
-        findings = parse_gitleaks_report(raw, "docs/config.md")
+        findings = parse_gitleaks_report(raw, {"0.md": "docs/config.md"})
         assert findings == [
             GitleaksFinding(path="docs/config.md", rule_id="aws-access-token", line=12),
             GitleaksFinding(path="docs/config.md", rule_id="generic-api-key", line=3),
@@ -39,27 +40,26 @@ class TestParseGitleaksReport:
 
     def test_invalid_json_raises_integration_error(self) -> None:
         with pytest.raises(IntegrationError, match="Invalid JSON"):
-            parse_gitleaks_report("{not-json", "a.md")
+            parse_gitleaks_report("{not-json", {})
 
     def test_non_list_json_raises_integration_error(self) -> None:
         with pytest.raises(IntegrationError, match="Expected JSON array"):
-            parse_gitleaks_report('{"RuleID": "x"}', "a.md")
+            parse_gitleaks_report('{"RuleID": "x"}', {})
+
+    def test_finding_without_a_known_file_is_an_error(self) -> None:
+        with pytest.raises(IntegrationError, match="does not name"):
+            parse_gitleaks_report('[{"RuleID": "x", "File": "other.md"}]', {"0.md": "a.md"})
 
 
 class TestGitleaksRunner:
     def test_empty_content_returns_no_findings_without_running(self) -> None:
-        runner = GitleaksRunner(fail_if_missing=True)
+        runner = GitleaksRunner()
         with patch("src.integrations.security.gitleaks.subprocess.run") as mock_run:
             assert runner.scan("docs/empty.md", "") == []
         mock_run.assert_not_called()
 
-    def test_missing_binary_warns_when_fail_if_missing_false(self) -> None:
-        runner = GitleaksRunner(fail_if_missing=False)
-        with patch("src.integrations.security.gitleaks.shutil.which", return_value=None):
-            assert runner.scan("docs/a.md", "hello") == []
-
-    def test_missing_binary_raises_when_fail_if_missing_true(self) -> None:
-        runner = GitleaksRunner(fail_if_missing=True)
+    def test_missing_binary_raises(self) -> None:
+        runner = GitleaksRunner()
         with (
             patch("src.integrations.security.gitleaks.shutil.which", return_value=None),
             pytest.raises(IntegrationError, match="not found"),
@@ -72,7 +72,7 @@ class TestGitleaksRunner:
         def fake_run(cmd, **_kwargs):
             report_path = Path(cmd[cmd.index("--report-path") + 1])
             report_path.write_text(
-                json.dumps([{"RuleID": "github-pat", "StartLine": 7}]),
+                json.dumps([{"RuleID": "github-pat", "StartLine": 7, "File": "0.md"}]),
                 encoding="utf-8",
             )
             return MagicMock(returncode=0, stderr="", stdout="")
@@ -126,3 +126,33 @@ class TestGitleaksRunner:
             pytest.raises(IntegrationError, match="rc=2"),
         ):
             runner.scan("docs/bad.md", "content")
+
+    def test_batch_uses_one_process_and_numbered_names(self) -> None:
+        seen: list[dict[str, str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            source = Path(cmd[cmd.index("--source") + 1])
+            seen.append({f.name: f.read_text(encoding="utf-8") for f in source.iterdir()})
+            Path(cmd[cmd.index("--report-path") + 1]).write_text(
+                json.dumps([{"RuleID": "github-pat", "StartLine": 1, "File": "2.md"}]),
+                encoding="utf-8",
+            )
+            assert "--ignore-gitleaks-allow" in cmd
+            return MagicMock(returncode=0, stderr="", stdout="")
+
+        files = {"../../escape.md": "a", ".gitleaks.toml": "b", "docs/key.md": "c", "e.md": ""}
+        with (
+            patch("src.integrations.security.gitleaks.shutil.which", return_value="gitleaks"),
+            patch("src.integrations.security.gitleaks.subprocess.run", side_effect=fake_run),
+        ):
+            findings = GitleaksRunner().scan_batch(files)
+
+        assert seen == [{"0.md": "a", "1.toml": "b", "2.md": "c"}]
+        assert [f.path for f in findings] == ["docs/key.md"]
+
+
+class TestRegexSecretScanner:
+    def test_reports_rule_and_line_only(self) -> None:
+        token = "ghp_" + "a1B2" * 9
+        hits = RegexSecretScanner().scan_batch({"ok.md": "hello", "bad.md": f"x\n{token}\n"})
+        assert hits == [GitleaksFinding(path="bad.md", rule_id="github-pat", line=2)]

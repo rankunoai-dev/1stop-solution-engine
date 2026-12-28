@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,12 +39,12 @@ class GitleaksFinding:
     line: int | None = None
 
 
-def parse_gitleaks_report(raw_json: str, logical_path: str) -> list[GitleaksFinding]:
+def parse_gitleaks_report(raw_json: str, names: dict[str, str]) -> list[GitleaksFinding]:
     """Parse a ``gitleaks`` JSON report string into findings.
 
     Args:
         raw_json: Raw UTF-8 JSON emitted by ``gitleaks --report-format json``.
-        logical_path: Repository-relative path to attach to each finding.
+        names: Scanned file name -> repository path to attach to its findings.
 
     Returns:
         List of :class:`GitleaksFinding` entries (empty when report is blank).
@@ -66,31 +67,28 @@ def parse_gitleaks_report(raw_json: str, logical_path: str) -> list[GitleaksFind
         rule_id = str(item.get("RuleID") or item.get("rule_id") or "unknown-rule")
         raw_line = item.get("StartLine")
         line = int(raw_line) if isinstance(raw_line, int) else None
-        findings.append(GitleaksFinding(path=logical_path, rule_id=rule_id, line=line))
+        name = re.split(r"[\\/]", str(item.get("File") or ""))[-1]
+        if name not in names:
+            # Which file is dirty is unknown, so none of them can pass as clean.
+            raise IntegrationError("gitleaks", "Finding does not name a scanned file")
+        findings.append(GitleaksFinding(path=names[name], rule_id=rule_id, line=line))
     return findings
 
 
 class GitleaksRunner:
     """Invoke the local ``gitleaks`` CLI to scan untrusted document content.
 
+    Fails closed: a missing binary, a timeout, or a missing report raises
+    :class:`IntegrationError`, so nothing is stored unscanned.
+
     Args:
         binary: Executable name or absolute path (defaults to ``"gitleaks"``).
-        fail_if_missing: When ``True``, raise :class:`IntegrationError` if the
-            binary is not installed; when ``False``, log a warning and return
-            an empty list.
-        timeout_s: Subprocess timeout in seconds.
+        timeout_s: Subprocess timeout in seconds for one batch.
     """
 
-    def __init__(
-        self,
-        *,
-        binary: str = "gitleaks",
-        fail_if_missing: bool = False,
-        timeout_s: int = _SCAN_TIMEOUT_S,
-    ) -> None:
-        """Configure the gitleaks binary location and missing-binary policy."""
+    def __init__(self, *, binary: str = "gitleaks", timeout_s: int = _SCAN_TIMEOUT_S) -> None:
+        """Configure the gitleaks binary location and time limit."""
         self._binary = binary
-        self._fail_if_missing = fail_if_missing
         self._timeout_s = timeout_s
 
     def is_available(self) -> bool:
@@ -99,29 +97,39 @@ class GitleaksRunner:
 
     def scan(self, path: str, content: str) -> list[GitleaksFinding]:
         """Scan *content* as if it lived at *path* and return any secret findings."""
-        if not content:
+        return self.scan_batch({path: content})
+
+    def scan_batch(self, files: dict[str, str]) -> list[GitleaksFinding]:
+        """Scan all *files* (``{path: content}``) with one gitleaks process.
+
+        Files are stored under numbered names.  Repository paths never reach the
+        disk, so a hostile path cannot escape the folder and a repository cannot
+        switch the scan off with its own ``.gitleaks.toml``.
+        """
+        files = {path: content for path, content in files.items() if content}
+        if not files:
             return []
 
         exe = shutil.which(self._binary)
         if exe is None:
-            msg = f"gitleaks binary '{self._binary}' not found on PATH"
-            if self._fail_if_missing:
-                raise IntegrationError("gitleaks", msg)
-            _logger.warning("%s; skipping secret scan for %s", msg, path)
-            return []
+            raise IntegrationError("gitleaks", f"gitleaks binary '{self._binary}' not found")
 
-        suffix = Path(path).suffix or ".txt"
         with tempfile.TemporaryDirectory(prefix="onestop-scan-") as tmpdir:
-            target = Path(tmpdir) / f"blob{suffix}"
+            source = Path(tmpdir) / "files"
+            source.mkdir()
             report = Path(tmpdir) / "report.json"
-            target.write_text(content, encoding="utf-8")
+            names: dict[str, str] = {}
+            for i, (path, content) in enumerate(files.items()):
+                name = f"{i}{_safe_suffix(path)}"
+                names[name] = path
+                (source / name).write_text(content, encoding="utf-8", errors="replace")
 
             cmd = [
                 exe,
                 "detect",
                 "--no-git",
                 "--source",
-                str(target),
+                str(source),
                 "--report-format",
                 "json",
                 "--report-path",
@@ -129,6 +137,8 @@ class GitleaksRunner:
                 "--exit-code",
                 "0",
                 "--no-banner",
+                # A comment inside a document must not switch the scan off.
+                "--ignore-gitleaks-allow",
             ]
             try:
                 proc = subprocess.run(  # noqa: S603
@@ -140,7 +150,7 @@ class GitleaksRunner:
                 )
             except subprocess.TimeoutExpired as exc:
                 raise IntegrationError(
-                    "gitleaks", f"Scan timed out after {self._timeout_s}s for {path}"
+                    "gitleaks", f"Scan of {len(files)} file(s) timed out after {self._timeout_s}s"
                 ) from exc
             except OSError as exc:
                 raise IntegrationError("gitleaks", f"Failed to execute gitleaks: {exc}") from exc
@@ -151,5 +161,11 @@ class GitleaksRunner:
 
             if not report.exists():
                 # No report means no scan, which must not pass as "clean".
-                raise IntegrationError("gitleaks", f"No report was written for {path}")
-            return parse_gitleaks_report(report.read_text(encoding="utf-8"), path)
+                raise IntegrationError("gitleaks", "No report was written")
+            return parse_gitleaks_report(report.read_text(encoding="utf-8"), names)
+
+
+def _safe_suffix(path: str) -> str:
+    """Return the file extension when it is plain text, else ``.txt``."""
+    suffix = Path(path).suffix
+    return suffix if re.fullmatch(r"\.[A-Za-z0-9]{1,10}", suffix) else ".txt"

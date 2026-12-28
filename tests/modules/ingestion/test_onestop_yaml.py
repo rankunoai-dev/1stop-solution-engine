@@ -14,6 +14,8 @@ class TestFromText:
         assert cfg.exclude == []
         assert cfg.authoritative == []
         assert cfg.restricted == []
+        assert cfg.routes == {}
+        assert cfg.stable is None
 
     def test_full_config_parses_correctly(self):
         yaml_text = """
@@ -27,6 +29,10 @@ authoritative:
   - "docs/adr/*.md"
 restricted:
   - "docs/internal/**"
+routes:
+  audit: "/tools/audit"
+  export: "/tools/export"
+stable: true
 """
         cfg = OneStopYaml.from_text(yaml_text)
         assert "**/*.md" in cfg.include
@@ -34,6 +40,14 @@ restricted:
         assert ".git/**" in cfg.exclude
         assert "docs/adr/*.md" in cfg.authoritative
         assert "docs/internal/**" in cfg.restricted
+        assert cfg.routes == {"audit": "/tools/audit", "export": "/tools/export"}
+        assert cfg.stable is True
+
+    def test_invalid_routes_or_stable_raises_parse_error(self):
+        with pytest.raises(ParseError, match="validation failed"):
+            OneStopYaml.from_text("routes:\n  - not-a-mapping\n")
+        with pytest.raises(ParseError, match="validation failed"):
+            OneStopYaml.from_text("stable: not-a-bool\n")
 
     def test_unknown_key_raises_parse_error(self):
         with pytest.raises(ParseError, match="validation failed"):

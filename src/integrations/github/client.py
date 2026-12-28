@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import threading
 from typing import Final
 
 import httpx
@@ -102,6 +103,8 @@ class GitHubContentProvider:
         self._tree_items: list[tuple[str, int]] | None = None
         # Running total of bytes fetched; enforces the 20-MiB repo-level cap.
         self._bytes_fetched: int = 0
+        # The sync reads several files at once from different threads.
+        self._size_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # ContentProvider protocol
@@ -183,17 +186,19 @@ class GitHubContentProvider:
         if size > _FILE_SIZE_LIMIT:
             _logger.warning("github: skipping %s (%d bytes > 1 MiB limit)", path, size)
             return None
-        if self._bytes_fetched + size > _REPO_SIZE_LIMIT:
-            _logger.warning("github: 20 MiB repo cap reached; skipping %s (%d bytes)", path, size)
-            return None
-
         raw = base64.b64decode(data.get("content", "").replace("\n", ""))
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             return None
 
-        self._bytes_fetched += size
+        with self._size_lock:
+            if self._bytes_fetched + size > _REPO_SIZE_LIMIT:
+                _logger.warning(
+                    "github: 20 MiB repo cap reached; skipping %s (%d bytes)", path, size
+                )
+                return None
+            self._bytes_fetched += size
         return text
 
     # ------------------------------------------------------------------

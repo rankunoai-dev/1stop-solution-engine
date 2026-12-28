@@ -16,12 +16,14 @@ Architecture notes:
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
 from src.integrations.embeddings.base import Vector
 
-__all__ = ["DEFAULT_MODEL", "FastEmbedLocal"]
+__all__ = ["DEFAULT_MODEL", "FastEmbedLocal", "get_embedder"]
 
 DEFAULT_MODEL: str = "BAAI/bge-small-en-v1.5"
 _DEFAULT_BATCH_SIZE: int = 64
@@ -50,6 +52,7 @@ class FastEmbedLocal:
         self._batch_size = batch_size
         self._cache_dir = cache_dir
         self._impl: Any = None  # fastembed.TextEmbedding, loaded on first use
+        self._lock = threading.Lock()
 
     @property
     def model_name(self) -> str:
@@ -58,13 +61,14 @@ class FastEmbedLocal:
 
     def _load(self) -> Any:
         """Return the fastembed TextEmbedding instance, loading it if needed."""
-        if self._impl is None:
-            from fastembed import TextEmbedding
+        with self._lock:  # chats and syncs ask from different threads
+            if self._impl is None:
+                from fastembed import TextEmbedding
 
-            kwargs: dict[str, Any] = {"model_name": self._model_name}
-            if self._cache_dir is not None:
-                kwargs["cache_dir"] = self._cache_dir
-            self._impl = TextEmbedding(**kwargs)
+                kwargs: dict[str, Any] = {"model_name": self._model_name}
+                if self._cache_dir is not None:
+                    kwargs["cache_dir"] = self._cache_dir
+                self._impl = TextEmbedding(**kwargs)
         return self._impl
 
     def embed(self, texts: Sequence[str]) -> list[Vector]:
@@ -90,3 +94,9 @@ class FastEmbedLocal:
                 result.append(vec.tolist())
 
         return result
+
+
+@lru_cache(maxsize=4)
+def get_embedder(model: str = DEFAULT_MODEL) -> FastEmbedLocal:
+    """Return the shared embedder for *model*, so its weights load only once."""
+    return FastEmbedLocal(model=model)

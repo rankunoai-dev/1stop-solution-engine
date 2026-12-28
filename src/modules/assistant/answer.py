@@ -27,7 +27,7 @@ from pathlib import Path
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.integrations.embeddings.fastembed_local import FastEmbedLocal
+from src.integrations.embeddings.fastembed_local import FastEmbedLocal, get_embedder
 from src.integrations.llm.base import LLMProvider as LLMProviderProtocol
 from src.integrations.llm.base import Message, Usage
 from src.integrations.llm.ollama_adapter import OllamaAdapter
@@ -133,7 +133,7 @@ def _get_embedder(settings: OneStopSettings) -> FastEmbedLocal:
     """
     global _embedder  # noqa: PLW0603
     if _embedder is None:
-        _embedder = FastEmbedLocal(model=settings.embedding_model)
+        _embedder = get_embedder(settings.embedding_model)
     return _embedder
 
 

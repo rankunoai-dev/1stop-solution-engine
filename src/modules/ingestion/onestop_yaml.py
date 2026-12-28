@@ -16,7 +16,7 @@ import fnmatch
 from typing import Self
 
 import yaml
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from src.core.schemas import StrictModel
 
@@ -30,8 +30,8 @@ class ParseError(Exception):
 class OneStopYaml(StrictModel):
     """Validated representation of a ``1stop.yaml`` file.
 
-    All four fields are lists of glob patterns.  Missing keys default to their
-    listed defaults so a repository needs only override what it wants to change.
+    Missing keys default to their listed defaults, so a repository only needs to
+    name what it wants to change.
     """
 
     include: list[str] = [
@@ -46,6 +46,8 @@ class OneStopYaml(StrictModel):
     exclude: list[str] = []
     authoritative: list[str] = []
     restricted: list[str] = []
+    routes: dict[str, str] = Field(default_factory=dict)
+    stable: bool | None = None
 
     @classmethod
     def from_text(cls, text: str) -> Self:

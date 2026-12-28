@@ -16,13 +16,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.platform import jobs
 from src.modules.platform.tables import t_sources
+
+if TYPE_CHECKING:
+    from src.modules.ingestion.pipeline import SecretScanner
+    from src.modules.platform.settings import OneStopSettings
 
 __all__ = [
     "INDEX_DOCUMENT_KIND",
@@ -114,13 +119,15 @@ async def enqueue_index_document(
 
 async def _handle_index_document(job: jobs.ClaimedJob) -> None:
     """Job handler: make a published card or FAQ searchable."""
-    from src.integrations.embeddings.fastembed_local import FastEmbedLocal  # noqa: PLC0415
+    from src.integrations.embeddings.fastembed_local import get_embedder  # noqa: PLC0415
     from src.modules.ingestion.pipeline import index_document  # noqa: PLC0415
     from src.modules.platform.db import transaction  # noqa: PLC0415
+    from src.modules.platform.settings import get_onestop_settings  # noqa: PLC0415
 
     document_id = uuid.UUID(job.payload["document_id"])
+    embedder = get_embedder(get_onestop_settings().embedding_model)
     async with transaction() as conn:
-        count = await index_document(conn, document_id, FastEmbedLocal())
+        count = await index_document(conn, document_id, embedder)
     _logger.info("indexed document %s: %d chunk(s)", document_id, count)
 
 
@@ -151,6 +158,7 @@ def _prefetch_provider(
     Returns ``None`` if *provider* is already at *last_revision*.
     """
     from src.modules.ingestion.onestop_yaml import OneStopYaml  # noqa: PLC0415
+    from src.modules.ingestion.pipeline import MAX_PARALLEL_READS  # noqa: PLC0415
 
     current_rev = provider.current_revision()
     if last_revision == current_rev:
@@ -166,10 +174,10 @@ def _prefetch_provider(
 
     all_paths = provider.list_paths()
     indexable = [p for p in all_paths if cfg.should_index(p)]
-    for path in indexable:
-        text = provider.read_file(path)
-        if text is not None:
-            files[path] = text
+    with ThreadPoolExecutor(max_workers=MAX_PARALLEL_READS) as pool:
+        for path, text in zip(indexable, pool.map(provider.read_file, indexable), strict=True):
+            if text is not None:
+                files[path] = text
 
     return _PrefetchedProvider(current_rev, indexable, files)
 
@@ -196,16 +204,30 @@ async def _handle_sync_source(job: jobs.ClaimedJob) -> None:
         raise NotImplementedError(f"ContentProvider for kind={kind!r} not implemented")
 
 
+def _build_scanner(settings: OneStopSettings) -> SecretScanner:
+    """Return gitleaks, or the simple scanner on a machine that lacks gitleaks.
+
+    Production always gets gitleaks, which stops the sync when it is missing.
+    """
+    from src.core.config import Environment  # noqa: PLC0415
+    from src.integrations.security.gitleaks import GitleaksRunner  # noqa: PLC0415
+    from src.integrations.security.regex_scanner import RegexSecretScanner  # noqa: PLC0415
+
+    runner = GitleaksRunner()
+    if runner.is_available() or settings.environment is Environment.PRODUCTION:
+        return runner
+    _logger.warning("gitleaks is not installed; using the simple secret scanner")
+    return RegexSecretScanner()
+
+
 async def _sync_github(
     source_id: uuid.UUID,
     source: dict[str, Any],
 ) -> None:
     """Wire GitHub + gitleaks, prefetch off-transaction, and run the pipeline."""
-    from src.core.config import Environment  # noqa: PLC0415
-    from src.integrations.embeddings.fastembed_local import FastEmbedLocal  # noqa: PLC0415
+    from src.integrations.embeddings.fastembed_local import get_embedder  # noqa: PLC0415
     from src.integrations.github.client import GitHubContentProvider  # noqa: PLC0415
-    from src.integrations.security.gitleaks import GitleaksRunner  # noqa: PLC0415
-    from src.modules.ingestion.pipeline import ScanHit, sync_source  # noqa: PLC0415
+    from src.modules.ingestion.pipeline import sync_source  # noqa: PLC0415
     from src.modules.platform.db import transaction  # noqa: PLC0415
     from src.modules.platform.settings import get_onestop_settings  # noqa: PLC0415
 
@@ -218,18 +240,6 @@ async def _sync_github(
     if not repo:
         msg = f"source {source_id} has no 'repo' in its locator"
         raise ValueError(msg)
-
-    class _GitleaksScanner:
-        """Adapt GitleaksRunner findings to the ingestion ScanHit contract."""
-
-        def __init__(self, runner: GitleaksRunner) -> None:
-            self._runner = runner
-
-        def scan(self, path: str, content: str) -> list[ScanHit]:
-            return [
-                ScanHit(path=f.path, rule_id=f.rule_id, line=f.line)
-                for f in self._runner.scan(path, content)
-            ]
 
     provider = GitHubContentProvider(
         token=settings.github_token.get_secret_value() if settings.github_token else None,
@@ -245,10 +255,8 @@ async def _sync_github(
         )
         return
 
-    scanner = _GitleaksScanner(
-        GitleaksRunner(fail_if_missing=settings.environment is Environment.PRODUCTION)
-    )
-    embedder = FastEmbedLocal()
+    scanner = _build_scanner(settings)
+    embedder = get_embedder(settings.embedding_model)
     async with transaction() as conn:
         result = await sync_source(conn, source_id, prefetched, embedder, scanner=scanner)
     _logger.info(
