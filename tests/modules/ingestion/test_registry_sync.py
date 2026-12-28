@@ -3,21 +3,53 @@
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from io import BytesIO
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import openpyxl
 import pytest
 import sqlalchemy as sa
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.integrations.gdrive.registry import parse_registry_csv, slugify_tool_name
+from src.core.errors import ConfigurationError, IntegrationError
+from src.integrations.gdrive.client import XLSX_MIME, DriveFile
+from src.integrations.gdrive.registry import parse_registry_csv, slugify_tool_name, xlsx_to_csv
 from src.modules.ingestion.registry_sync import (
     REGISTRY_SYNC_KIND,
     _handle_registry_sync,
+    enqueue_registry_sync,
     register_handlers,
     sync_registry_csv,
 )
 from src.modules.platform import jobs
-from src.modules.platform.tables import t_sources, t_spaces, t_tools
+from src.modules.platform.tables import t_jobs, t_sources, t_spaces, t_tools
+
+_MODULE = "src.modules.ingestion.registry_sync"
+
+
+@asynccontextmanager
+async def _fake_transaction() -> AsyncGenerator[AsyncMock, None]:
+    yield AsyncMock()
+
+
+def _settings(key: str | None) -> MagicMock:
+    return MagicMock(
+        gdrive_service_account_json_b64=SecretStr(key) if key else None,
+        gdrive_registry_folder_id="folder",
+        gdrive_registry_file_name="Tools.xlsx",
+    )
+
+
+def _workbook(*rows: list[object]) -> bytes:
+    book = openpyxl.Workbook()
+    for row in rows:
+        book.worksheets[0].append(row)
+    out = BytesIO()
+    book.save(out)
+    return out.getvalue()
 
 
 class TestParseRegistryCsv:
@@ -80,6 +112,21 @@ class TestParseRegistryCsv:
         assert parsed.rows == []
         assert parsed.issues == []
 
+    def test_excel_file_with_everyday_column_names(self) -> None:
+        data = _workbook(
+            ["Tool ID", "Tool Name", "Owner Email", "Problem Statement", "GitHub URL"],
+            [7, "Pulse, the checker", "P@example.com", "Checks prompts", "https://github.com/a/p"],
+            [None, None, None, None, None],
+        )
+        (row,) = parse_registry_csv(xlsx_to_csv(data)).rows
+        assert (row.row_key, row.slug, row.name) == ("7", "pulse-the-checker", "Pulse, the checker")
+        assert (row.author_email, row.summary) == ("p@example.com", "Checks prompts")
+        assert row.repo == "a/p"
+
+    def test_a_file_that_is_not_excel_is_refused(self) -> None:
+        with pytest.raises(IntegrationError, match="readable Excel"):
+            xlsx_to_csv(b"not a workbook")
+
 
 class TestRegistrySync:
     def test_register_handlers(self) -> None:
@@ -107,11 +154,16 @@ class TestRegistrySync:
         assert result.issues_count == 0
         assert conn.execute.await_count == 4
 
-    async def test_job_without_csv_fails(self) -> None:
+    async def test_job_needs_a_csv_or_google_drive(self) -> None:
         job = jobs.ClaimedJob(
             id=uuid.uuid4(), kind=REGISTRY_SYNC_KIND, payload={}, attempts=1, max_attempts=3
         )
-        with pytest.raises(ValueError, match="csv"):
+        with (
+            patch("src.modules.platform.db.transaction", _fake_transaction),
+            patch(f"{_MODULE}._ensure_registry_source", AsyncMock(return_value=(1, 2, None))),
+            patch(f"{_MODULE}.get_onestop_settings", return_value=_settings(None)),
+            pytest.raises(ConfigurationError, match="GDRIVE_REGISTRY_FOLDER_ID"),
+        ):
             await _handle_registry_sync(job)
 
 
@@ -152,3 +204,57 @@ async def test_second_sync_updates_the_tool_and_keeps_blank_cells(
     ).one()
     assert source.locator == {"repo": "org/zeta2", "branch": "dev"}
     assert source.last_revision is None
+
+
+@pytest.mark.integration
+async def test_google_drive_sync_end_to_end(db_conn: AsyncConnection) -> None:
+    """New tools get a repo sync, an unchanged file is skipped, a renamed tool stays one tool."""
+
+    @asynccontextmanager
+    async def _tx() -> AsyncGenerator[AsyncConnection, None]:
+        yield db_conn
+
+    header = ["ID", "Tool", "GitHub"]
+    drive = MagicMock()
+    drive.__enter__.return_value = drive
+    job = jobs.ClaimedJob(
+        id=uuid.uuid4(), kind=REGISTRY_SYNC_KIND, payload={}, attempts=1, max_attempts=3
+    )
+
+    async def _sync(modified: str, *rows: list[object]) -> None:
+        drive.find_file.return_value = DriveFile(
+            id="f1", name="Tools.xlsx", mime_type=XLSX_MIME, modified_time=modified
+        )
+        drive.download.return_value = _workbook(header, *rows)
+        with (
+            patch("src.modules.platform.db.transaction", _tx),
+            patch(f"{_MODULE}.get_onestop_settings", return_value=_settings("key")),
+            patch(f"{_MODULE}.GoogleDriveClient", return_value=drive),
+        ):
+            await _handle_registry_sync(job)
+
+    await _sync("monday", ["T-1", "Omega", "org/omega"])
+    await _sync("monday", ["T-1", "Ignored", "org/omega"])
+    assert drive.download.call_count == 1
+    await _sync("tuesday", ["T-1", "Omega Two", "org/omega"])
+
+    tools = (
+        await db_conn.execute(
+            sa.select(t_tools.c.slug, t_tools.c.name).where(t_tools.c.registry_row_key == "T-1")
+        )
+    ).all()
+    assert [tuple(tool) for tool in tools] == [("omega", "Omega Two")]
+    syncs = await db_conn.execute(
+        sa.select(sa.func.count()).where(t_jobs.c.kind == "ingestion.sync_source")
+    )
+    assert syncs.scalar_one() == 1
+
+
+@pytest.mark.integration
+async def test_drive_sync_is_queued_once_and_only_when_set_up(db_conn: AsyncConnection) -> None:
+    with patch(f"{_MODULE}.get_onestop_settings", return_value=_settings(None)):
+        assert await enqueue_registry_sync(db_conn) is None
+    with patch(f"{_MODULE}.get_onestop_settings", return_value=_settings("key")):
+        first = await enqueue_registry_sync(db_conn)
+        assert first is not None
+        assert await enqueue_registry_sync(db_conn) == first

@@ -1,23 +1,25 @@
-"""Google Drive tool-registry parser and protocol (R1.2).
-
-Parses exported spreadsheet CSV rows into validated :class:`RegistryRow`
-entries without pulling in heavy Google SDK dependencies at import time.
-"""
+"""Tool-registry parser for CSV text and Excel files (R1.2)."""
 
 from __future__ import annotations
 
 import csv
 import io
 import re
+import zipfile
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+
+import openpyxl
+from openpyxl.utils.exceptions import InvalidFileException
+
+from src.core.errors import IntegrationError
 
 __all__ = [
     "RegistryParseResult",
     "RegistryRow",
-    "RegistrySource",
+    "parse_github_repo",
     "parse_registry_csv",
     "slugify_tool_name",
+    "xlsx_to_csv",
 ]
 
 _NON_SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -41,6 +43,29 @@ _STATUSES = {
     "archived": "archived",
     "retired": "archived",
 }
+
+
+def parse_github_repo(value: str) -> str | None:
+    """Return ``owner/repo`` from a GitHub address or short name, else ``None``."""
+    match = _REPO_RE.match(value.strip())
+    return match.group("repo") if match else None
+
+
+def xlsx_to_csv(data: bytes) -> str:
+    """Return the first sheet of an Excel file as CSV text."""
+    try:
+        workbook = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except (InvalidFileException, zipfile.BadZipFile, KeyError, ValueError) as exc:
+        raise IntegrationError("gdrive", f"The file is not a readable Excel file: {exc}") from exc
+    try:
+        out = io.StringIO()
+        writer = csv.writer(out)
+        for row in workbook.worksheets[0].iter_rows(values_only=True):
+            if any(cell is not None for cell in row):
+                writer.writerow(["" if cell is None else cell for cell in row])
+        return out.getvalue()
+    finally:
+        workbook.close()
 
 
 def slugify_tool_name(name: str) -> str:
@@ -77,13 +102,19 @@ class RegistryParseResult:
     issues: list[str] = field(default_factory=list)
 
 
-@runtime_checkable
-class RegistrySource(Protocol):
-    """Abstraction over a remote registry spreadsheet (Drive, fixture, etc.)."""
+# What people call the columns, written as ``_column_key`` returns them.
+_COLUMNS: dict[str, tuple[str, ...]] = {
+    "row_key": ("rowkey", "toolid", "id"),
+    "name": ("name", "toolname", "tool", "utilityname", "utility"),
+    "summary": ("summary", "description", "problemstatement", "problem"),
+    "repo": ("repo", "githubrepo", "repourl", "repository", "githuburl", "github"),
+    "author_name": ("authorname", "author", "ownername", "owner"),
+    "author_email": ("authoremail", "owneremail", "email"),
+}
 
-    def fetch_csv(self) -> str:
-        """Return the raw UTF-8 CSV contents of the registry sheet."""
-        ...
+
+def _column_key(header: str) -> str:
+    return re.sub(r"[\s_-]+", "", header.replace("\ufeff", "").lower())
 
 
 def _first_present(raw: dict[str, str | None], *keys: str) -> str:
@@ -101,10 +132,8 @@ def _parse_bool(value: str) -> bool:
 def parse_registry_csv(csv_text: str) -> RegistryParseResult:
     """Parse registry CSV text into validated rows and human-readable issues.
 
-    Required column: ``name`` (or ``tool_name``).
-    Optional columns: ``slug``, ``summary`` / ``description``, ``repo`` /
-    ``github_repo``, ``branch``, ``status``, ``is_stable`` / ``stable``,
-    ``author_name``, ``author_email``, ``maintainer_email``.
+    Column names ignore case, spaces, hyphens and underscores, and the common
+    names in ``_COLUMNS`` are understood.  Only the tool name is required.
     """
     result = RegistryParseResult()
     if not csv_text.strip():
@@ -118,11 +147,11 @@ def parse_registry_csv(csv_text: str) -> RegistryParseResult:
     seen_slugs: set[str] = set()
     for idx, raw_row in enumerate(reader, start=2):
         normalised: dict[str, str | None] = {
-            k.strip().lower(): (v.strip() if isinstance(v, str) else None)
+            _column_key(k): (v.strip() if isinstance(v, str) else None)
             for k, v in raw_row.items()
             if k is not None
         }
-        name = _first_present(normalised, "name", "tool_name")
+        name = _first_present(normalised, *_COLUMNS["name"])
         if not name:
             result.issues.append(f"Row {idx}: missing tool name; skipped.")
             continue
@@ -132,10 +161,10 @@ def parse_registry_csv(csv_text: str) -> RegistryParseResult:
             result.issues.append(f"Row {idx}: duplicate slug '{slug}'; skipped.")
             continue
         seen_slugs.add(slug)
+        row_key = _first_present(normalised, *_COLUMNS["row_key"]) or slug
 
-        raw_repo = _first_present(normalised, "repo", "github_repo")
-        match = _REPO_RE.match(raw_repo) if raw_repo else None
-        repo = match.group("repo") if match else None
+        raw_repo = _first_present(normalised, *_COLUMNS["repo"])
+        repo = parse_github_repo(raw_repo) if raw_repo else None
         if raw_repo and repo is None:
             result.issues.append(f"Row {idx}: '{raw_repo}' is not a GitHub repo; ignored.")
         branch = _first_present(normalised, "branch") or None
@@ -143,16 +172,16 @@ def parse_registry_csv(csv_text: str) -> RegistryParseResult:
         status = _STATUSES.get(re.sub(r"[\s-]+", "_", raw_status.lower()))
         if raw_status and status is None:
             result.issues.append(f"Row {idx}: unknown status '{raw_status}'; ignored.")
-        summary = _first_present(normalised, "summary", "description") or None
-        author_name = _first_present(normalised, "author_name") or None
-        author_email = _first_present(normalised, "author_email").lower() or None
-        maintainer_email = _first_present(normalised, "maintainer_email").lower() or None
-        raw_stable = _first_present(normalised, "is_stable", "stable")
+        summary = _first_present(normalised, *_COLUMNS["summary"]) or None
+        author_name = _first_present(normalised, *_COLUMNS["author_name"]) or None
+        author_email = _first_present(normalised, *_COLUMNS["author_email"]).lower() or None
+        maintainer_email = _first_present(normalised, "maintaineremail").lower() or None
+        raw_stable = _first_present(normalised, "isstable", "stable")
         is_stable = _parse_bool(raw_stable) if raw_stable else None
 
         result.rows.append(
             RegistryRow(
-                row_key=slug,
+                row_key=row_key,
                 slug=slug,
                 name=name,
                 summary=summary,

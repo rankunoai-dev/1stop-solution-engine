@@ -3,7 +3,7 @@
 Provides handlers for:
 - ``send_login_email`` — delivers 6-digit OTP login codes via Gmail SMTP.
 - ``spend_alert`` — notifies active admins when LLM spend crosses a threshold.
-- ``weekly_sync`` — fans out ``ingestion.sync_source`` jobs for all active repo sources.
+- ``weekly_sync`` — starts a sync of the tool registry and all active repo sources.
 
 ``register_all_handlers()`` registers these handlers plus the module handlers
 for ingestion sync, daily housekeeping, and weekly feedback digest so both the
@@ -142,7 +142,8 @@ async def _handle_spend_alert(job: jobs.ClaimedJob) -> None:
 
 
 async def _handle_weekly_sync(job: jobs.ClaimedJob) -> None:
-    """Enqueue an ``ingestion.sync_source`` job for every active repo source."""
+    """Enqueue a sync of the tool registry and of every active repo source."""
+    from src.modules.ingestion.registry_sync import enqueue_registry_sync  # noqa: PLC0415
     from src.modules.ingestion.sync import enqueue_sync_source  # noqa: PLC0415
 
     async with transaction() as conn:
@@ -154,6 +155,7 @@ async def _handle_weekly_sync(job: jobs.ClaimedJob) -> None:
         source_ids = [uuid.UUID(str(row[0])) for row in res.fetchall()]
         for sid in source_ids:
             await enqueue_sync_source(conn, sid)
+        await enqueue_registry_sync(conn)
     _logger.info("weekly_sync job=%s: enqueued %d source sync(s)", job.id, len(source_ids))
 
 
