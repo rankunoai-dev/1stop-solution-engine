@@ -177,3 +177,40 @@ describe('ChatPage StrictMode, New Chat, and History', () => {
     })
   })
 })
+
+describe('ChatPage tool filter', () => {
+  it('says which tool was searched when nothing was found in it', async () => {
+    vi.restoreAllMocks()
+    Element.prototype.scrollIntoView = vi.fn()
+    vi.spyOn(client.api, 'me').mockResolvedValue(STAFF_USER)
+    vi.spyOn(client.api, 'listTools').mockResolvedValue([
+      { id: 't-a', name: 'Tool A', slug: 'tool-a', summary: null },
+    ])
+    vi.spyOn(client.api, 'listConversations').mockResolvedValue([])
+    vi.spyOn(sse, 'streamChat').mockImplementation(async function* () {
+      yield {
+        type: 'done',
+        conversation_id: 'c1',
+        message_id: 'm1',
+        input_tokens: 0,
+        output_tokens: 0,
+        cost_usd: 0,
+        abstained: true,
+        cache_hit: false,
+      } satisfies SSEEvent
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/chat?tool=t-a']}>
+        <AuthProvider>
+          <ChatPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('option', { name: 'Tool A' })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'What is Tool B?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText(/Only Tool A was searched/)).toBeInTheDocument()
+  })
+})

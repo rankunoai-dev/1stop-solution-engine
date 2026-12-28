@@ -19,6 +19,28 @@ export interface ToolRow {
   summary: string | null
 }
 
+// Admin — sources and syncs
+export interface SourceStatus {
+  id: string
+  tool_id: string | null
+  tool_name: string | null
+  kind: string
+  locator: Record<string, unknown>
+  status: string
+  status_detail: string | null
+  last_revision: string | null
+  last_synced_at: string | null
+}
+export interface SyncEnqueuedResponse {
+  enqueued: number
+  job_ids: string[]
+}
+export interface ImportToolsResponse {
+  tools: number
+  syncs_started: number
+  issues: string[]
+}
+
 // Chat — source item inside a SourcesEvent
 export interface SourceItem {
   label: number

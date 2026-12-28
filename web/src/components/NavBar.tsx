@@ -7,6 +7,8 @@ export function NavBar() {
 
   const isActive = (path: string) => location.pathname.startsWith(path)
 
+  const isAdminTabActive = ['/admin/users', '/admin/spend', '/admin/jobs', '/admin/sync'].some(isActive)
+
   return (
     <nav className="navbar">
       <div className="navbar-brand">
@@ -31,7 +33,7 @@ export function NavBar() {
           <>
             <Link
               to="/admin/users"
-              className={`navbar-link${isActive('/admin/users') ? ' active' : ''}`}
+              className={`navbar-link${isAdminTabActive ? ' active' : ''}`}
             >
               Admin
             </Link>

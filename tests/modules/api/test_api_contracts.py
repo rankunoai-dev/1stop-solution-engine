@@ -148,8 +148,12 @@ class TestAdminSyncSerialization:
         synced_at = datetime(2026, 12, 23, 10, 30, tzinfo=UTC)
         row._mapping = {
             "id": uuid.uuid4(),
+            "tool_id": None,
+            "tool_name": None,
             "kind": "github_repo",
+            "locator": None,
             "status": "active",
+            "status_detail": None,
             "last_revision": "abc123",
             "last_synced_at": synced_at,
         }
@@ -165,6 +169,7 @@ class TestAdminSyncSerialization:
         data = resp.json()
         assert len(data) == 1
         assert data[0]["last_synced_at"] == synced_at.isoformat()
+        assert data[0]["locator"] == {}
 
 
 class TestHealthAndUnknownApiRoutes:

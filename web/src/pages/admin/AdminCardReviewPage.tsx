@@ -4,12 +4,18 @@ import { NavBar } from '../../components/NavBar'
 import { api, ApiError } from '../../api/client'
 import type { CardDetail } from '../../api/types'
 
+const LIST_FIELDS = ['entry_points', 'capabilities', 'guardrails', 'limitations'] as const
+
 const CARD_FIELDS = [
   { key: 'problem', label: 'Problem' },
   { key: 'inputs', label: 'Inputs' },
   { key: 'outputs', label: 'Outputs' },
   { key: 'how_to_run', label: 'How to Run' },
   { key: 'stack', label: 'Stack' },
+  { key: 'entry_points', label: 'Entry points (one per line)' },
+  { key: 'capabilities', label: 'Capabilities (one per line)' },
+  { key: 'guardrails', label: 'Guardrails (one per line)' },
+  { key: 'limitations', label: 'Limitations (one per line)' },
 ] as const
 
 export function AdminCardReviewPage() {
@@ -31,7 +37,8 @@ export function AdminCardReviewPage() {
         setCard(d)
         const initial: Record<string, string> = {}
         for (const { key } of CARD_FIELDS) {
-          initial[key] = String((d.card as Record<string, unknown>)[key] ?? '')
+          const value = (d.card as Record<string, unknown>)[key]
+          initial[key] = Array.isArray(value) ? value.join('\n') : String(value ?? '')
         }
         setFields(initial)
       })
@@ -47,16 +54,13 @@ export function AdminCardReviewPage() {
   }, [toolId])
 
   async function saveForm(id: string) {
-    const cardPayload: Record<string, unknown> = {
-      problem: fields.problem ?? '',
-      inputs: fields.inputs ?? '',
-      outputs: fields.outputs ?? '',
-      how_to_run: fields.how_to_run ?? '',
-      stack: fields.stack ?? '',
-      entry_points: (card?.card as Record<string, unknown>)?.entry_points ?? [],
-      capabilities: (card?.card as Record<string, unknown>)?.capabilities ?? [],
-      guardrails: (card?.card as Record<string, unknown>)?.guardrails ?? [],
-      limitations: (card?.card as Record<string, unknown>)?.limitations ?? [],
+    const cardPayload: Record<string, unknown> = {}
+    for (const { key } of CARD_FIELDS) cardPayload[key] = fields[key] ?? ''
+    for (const key of LIST_FIELDS) {
+      cardPayload[key] = (fields[key] ?? '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '')
     }
     await api.updateCard(id, cardPayload, card?.evidence ?? {})
   }

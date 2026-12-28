@@ -11,6 +11,9 @@ import type {
   AuditRow,
   ConversationSummary,
   ConversationDetail,
+  SourceStatus,
+  SyncEnqueuedResponse,
+  ImportToolsResponse,
 } from './types'
 
 const BASE = '/api/v1'
@@ -112,6 +115,20 @@ export const api = {
     apiFetch<JobRow[]>(`/admin/jobs${status !== undefined ? `?status=${status}` : ''}`),
   retryJob: (id: string) =>
     apiFetch<JobRow>(`/admin/jobs/${id}/retry`, { method: 'POST', body: '{}' }),
+  // Tools, sources and syncs
+  adminSources: () => apiFetch<SourceStatus[]>('/admin/sync'),
+  createTool: (data: { name: string; slug?: string; summary?: string }) =>
+    apiFetch<ToolRow>('/admin/tools', { method: 'POST', body: JSON.stringify(data) }),
+  importTools: (csv: string) =>
+    apiFetch<ImportToolsResponse>('/admin/tools/import', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+  createSource: (data: { tool_id: string; repo: string; branch: string }) =>
+    apiFetch<SourceStatus>('/admin/sources', { method: 'POST', body: JSON.stringify(data) }),
+  syncAll: () => apiFetch<SyncEnqueuedResponse>('/admin/sync', { method: 'POST', body: '{}' }),
+  syncSource: (id: string) =>
+    apiFetch<SyncEnqueuedResponse>(`/admin/sync/${id}`, { method: 'POST', body: '{}' }),
   // Catalog
   adminCards: () => apiFetch<CardListItem[]>('/admin/cards'),
   getCard: (toolId: string) => apiFetch<CardDetail>(`/admin/cards/${toolId}`),

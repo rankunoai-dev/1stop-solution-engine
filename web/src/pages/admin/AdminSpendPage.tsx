@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
 import { NavBar } from '../../components/NavBar'
+import { AdminNav } from '../../components/AdminNav'
 import { SpendChart } from '../../components/SpendChart'
 import { api } from '../../api/client'
 import type { SpendResponse } from '../../api/types'
@@ -10,7 +10,6 @@ function fmtUsd(v: number): string {
 }
 
 export function AdminSpendPage() {
-  const location = useLocation()
   const [data, setData] = useState<SpendResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -55,26 +54,7 @@ export function AdminSpendPage() {
         <div className="admin-page__header">
           <h1 className="admin-page__title">Admin</h1>
         </div>
-        <nav className="admin-nav">
-          <Link
-            to="/admin/users"
-            className={`admin-nav__link${location.pathname === '/admin/users' ? ' active' : ''}`}
-          >
-            Users
-          </Link>
-          <Link
-            to="/admin/spend"
-            className={`admin-nav__link${location.pathname === '/admin/spend' ? ' active' : ''}`}
-          >
-            Spend
-          </Link>
-          <Link
-            to="/admin/jobs"
-            className={`admin-nav__link${location.pathname === '/admin/jobs' ? ' active' : ''}`}
-          >
-            Jobs
-          </Link>
-        </nav>
+        <AdminNav />
 
         {loading && <p style={{ color: 'var(--color-text-muted)' }}>Loading…</p>}
         {error !== null && <p className="form-error">{error}</p>}
