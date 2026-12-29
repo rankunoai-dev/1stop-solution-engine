@@ -79,7 +79,6 @@ class ChunkMatch:
     path: str
     title: str | None
     adr_status: str | None
-    feedback_score: float = 0.0
     url: str | None = None
 
 
@@ -168,7 +167,6 @@ SELECT
   c.doc_date,
   c.authoritative,
   c.restricted,
-  c.feedback_score,
   dv.document_id,
   d.path,
   d.title,
@@ -231,7 +229,6 @@ def _row_to_chunk_match(row: dict[str, Any]) -> ChunkMatch:
         path=str(row["path"]),
         title=str(row["title"]) if row["title"] is not None else None,
         adr_status=str(row["adr_status"]) if row["adr_status"] is not None else None,
-        feedback_score=float(row.get("feedback_score") or 0.0),
         url=row.get("url"),
     )
 

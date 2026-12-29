@@ -156,6 +156,7 @@ class TestAdminSyncSerialization:
             "status_detail": None,
             "last_revision": "abc123",
             "last_synced_at": synced_at,
+            "has_index_document": False,
         }
         conn.execute.return_value = [row]
 

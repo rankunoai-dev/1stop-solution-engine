@@ -3,7 +3,6 @@ import { useSearchParams } from 'react-router-dom'
 import { NavBar } from '../components/NavBar'
 import { MessageBubble } from '../components/MessageBubble'
 import { SourcesPanel } from '../components/SourcesPanel'
-import { FeedbackBar } from '../components/FeedbackBar'
 import { streamChat } from '../api/sse'
 import { api } from '../api/client'
 import type {
@@ -458,14 +457,6 @@ export function ChatPage() {
                   onToggle={() => toggleSources(m.id)}
                 />
               )}
-              {m.role === 'assistant' &&
-                m.messageId !== null &&
-                m.conversationId !== null && (
-                  <FeedbackBar
-                    messageId={m.messageId}
-                    conversationId={m.conversationId}
-                  />
-                )}
             </div>
           ))}
           {pending !== null && (

@@ -41,7 +41,7 @@ def _client_with_user(user: UserRow, *, override_csrf: bool = False) -> TestClie
     return TestClient(app)
 
 
-class TestChatAndFeedbackSecurity:
+class TestChatSecurity:
     def test_chat_requires_csrf(self) -> None:
         user = _make_user("staff")
         client = _client_with_user(user)
@@ -53,23 +53,6 @@ class TestChatAndFeedbackSecurity:
                 headers={"X-Session-Token": "tok"},
             )
         assert resp.status_code == 403
-
-    def test_feedback_requires_csrf(self) -> None:
-        client = _client_with_user(_make_user("staff"))
-        resp = client.post(
-            f"/api/v1/conversations/{uuid.uuid4()}/feedback",
-            json={"rating": 1},
-            headers={"X-Session-Token": "tok"},
-        )
-        assert resp.status_code == 403
-
-    def test_feedback_rejects_oversized_reason(self) -> None:
-        client = _client_with_user(_make_user("staff"), override_csrf=True)
-        resp = client.post(
-            f"/api/v1/conversations/{uuid.uuid4()}/feedback",
-            json={"rating": 1, "reason": "x" * 2001},
-        )
-        assert resp.status_code == 422
 
 
 class TestAuthSecurity:

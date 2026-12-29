@@ -6,7 +6,7 @@ Provides handlers for:
 - ``weekly_sync`` — starts a sync of the tool registry and all active repo sources.
 
 ``register_all_handlers()`` registers these handlers plus the module handlers
-for ingestion sync, daily housekeeping, and weekly feedback digest so both the
+for ingestion sync and daily housekeeping so both the
 API lifespan worker and the standalone ``onestop worker`` CLI share one list.
 """
 
@@ -50,7 +50,6 @@ _HANDLER_MODULES = (
     "src.modules.ingestion.sync",
     "src.modules.ingestion.registry_sync",
     "src.modules.assistant.housekeeping",
-    "src.modules.platform.feedback_digest",
 )
 
 _logger = logging.getLogger(__name__)

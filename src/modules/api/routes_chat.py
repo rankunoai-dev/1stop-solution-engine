@@ -12,9 +12,6 @@ GET    /api/v1/conversations
 GET    /api/v1/conversations/{conversation_id}
     Return one conversation with all messages and their citations.
 
-POST   /api/v1/conversations/{conversation_id}/feedback
-    Submit a thumbs-up / thumbs-down rating for a conversation.
-
 Rate limiting
 -------------
 POST /api/v1/chat is limited to 20 requests per 60 seconds per user.
@@ -34,7 +31,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.modules.api.deps import current_user, get_db_conn, streaming_user, verify_csrf
+from src.modules.api.deps import current_user, get_db_conn, streaming_user
 from src.modules.assistant.answer import answer_stream
 from src.modules.assistant.events import ErrorEvent, encode_sse
 from src.modules.platform.auth import UserRow
@@ -46,7 +43,6 @@ from src.modules.platform.tables import (
     t_conversations,
     t_document_versions,
     t_documents,
-    t_feedback,
     t_messages,
     t_sessions,
     t_tools,
@@ -73,26 +69,6 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     conversation_id: uuid.UUID | None = None
     scope_tool_id: uuid.UUID | None = None
-
-
-class FeedbackRequest(BaseModel):
-    """Body for POST /api/v1/conversations/{id}/feedback."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    rating: int = Field(..., description="Must be -1 or 1")
-    reason: str | None = Field(default=None, max_length=2000)
-    message_id: uuid.UUID | None = Field(
-        default=None, description="Answer being rated; defaults to the latest one"
-    )
-
-    @property
-    def validated_rating(self) -> int:
-        """Return the rating after validating it is -1 or 1."""
-        if self.rating not in (-1, 1):
-            msg = "rating must be -1 or 1"
-            raise ValueError(msg)
-        return self.rating
 
 
 # ---------------------------------------------------------------------------
@@ -387,111 +363,3 @@ async def get_conversation(
         "channel": conv_row["channel"],
         "messages": messages,
     }
-
-
-# ---------------------------------------------------------------------------
-# Feedback
-# ---------------------------------------------------------------------------
-
-
-@router_conversations.post("/conversations/{conversation_id}/feedback")
-async def submit_feedback(
-    conversation_id: uuid.UUID,
-    request: FeedbackRequest,
-    user: UserRow = Depends(current_user),
-    _csrf: None = Depends(verify_csrf),
-    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
-) -> dict[str, object]:
-    """Submit thumbs-up / thumbs-down feedback for a conversation.
-
-    Feedback is stored against ``message_id`` when given, otherwise against the
-    last assistant message in the conversation.
-    Returns 404 if the conversation is not owned by the user; 409 if feedback
-    was already submitted.
-
-    Args:
-        conversation_id: UUID of the conversation to rate.
-        request: Feedback body with ``rating`` (-1 or 1) and optional ``reason``.
-        user: Authenticated user.
-        conn: Database connection.
-
-    Returns:
-        ``{"ok": true}`` on success.
-
-    Raises:
-        HTTPException: 400 if the rating is not -1 or 1.
-        HTTPException: 404 if the conversation does not exist or is not
-            owned by the authenticated user, or has no assistant message.
-        HTTPException: 409 if feedback already exists.
-    """
-    if request.rating not in (-1, 1):
-        raise HTTPException(status_code=400, detail="rating must be -1 or 1")
-
-    # Verify ownership
-    conv_result = await conn.execute(
-        sa.select(t_conversations.c.id).where(
-            t_conversations.c.id == conversation_id,
-            t_conversations.c.user_id == user.id,
-        )
-    )
-    if conv_result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
-    # Find the rated message: the one named in the body, else the latest answer.
-    msg_query = sa.select(t_messages.c.id).where(
-        t_messages.c.conversation_id == conversation_id,
-        t_messages.c.role == "assistant",
-    )
-    if request.message_id is not None:
-        msg_query = msg_query.where(t_messages.c.id == request.message_id)
-    msg_result = await conn.execute(msg_query.order_by(t_messages.c.created_at.desc()).limit(1))
-    msg_id = msg_result.scalar_one_or_none()
-    if msg_id is None:
-        raise HTTPException(status_code=404, detail="No assistant message in this conversation")
-
-    # Check for duplicate
-    existing = await conn.execute(  # type: ignore[unreachable]
-        sa.select(t_feedback.c.id).where(
-            t_feedback.c.message_id == msg_id,
-            t_feedback.c.user_id == user.id,
-        )
-    )
-    if existing.scalar_one_or_none() is not None:
-        raise HTTPException(status_code=409, detail="Feedback already submitted")
-
-    # Snapshot context for the digest job (no extra round-trip: single query)
-    snap_result = await conn.execute(
-        sa.text("""
-            SELECT
-                m_asst.content AS answer_text,
-                c.host_tool_id AS tool_id,
-                (
-                    SELECT m_user.content
-                    FROM onestop.messages m_user
-                    WHERE m_user.conversation_id = :conv_id
-                      AND m_user.role = 'user'
-                      AND m_user.created_at <= m_asst.created_at
-                    ORDER BY m_user.created_at DESC
-                    LIMIT 1
-                ) AS question_text
-            FROM onestop.messages m_asst
-            JOIN onestop.conversations c ON c.id = m_asst.conversation_id
-            WHERE m_asst.id = :msg_id
-        """),
-        {"conv_id": str(conversation_id), "msg_id": str(msg_id)},
-    )
-    snap = snap_result.mappings().fetchone()
-
-    await conn.execute(
-        sa.insert(t_feedback).values(
-            message_id=msg_id,
-            user_id=user.id,
-            rating=request.rating,
-            reason=request.reason,
-            question_text=snap["question_text"] if snap else None,
-            answer_text=snap["answer_text"] if snap else None,
-            tool_id=snap["tool_id"] if snap else None,
-        )
-    )
-
-    return {"ok": True}

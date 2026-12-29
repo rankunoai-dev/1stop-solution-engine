@@ -85,12 +85,6 @@ export const api = {
   listConversations: () => apiFetch<ConversationSummary[]>('/conversations'),
   getConversation: (conversationId: string) =>
     apiFetch<ConversationDetail>(`/conversations/${conversationId}`),
-  // Feedback
-  submitFeedback: (conversationId: string, messageId: string, rating: -1 | 1, reason?: string) =>
-    apiFetch<{ ok: boolean }>(`/conversations/${conversationId}/feedback`, {
-      method: 'POST',
-      body: JSON.stringify({ message_id: messageId, rating, reason }),
-    }),
   // Admin
   adminUsers: () => apiFetch<UserRow[]>('/admin/users'),
   createUser: (data: { email: string; display_name?: string; role?: string }) =>

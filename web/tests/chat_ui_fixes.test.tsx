@@ -169,12 +169,6 @@ describe('ChatPage StrictMode, New Chat, and History', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /1 source/i }))
     expect(screen.getByText('Deploy guide')).toBeInTheDocument()
-
-    const feedback = vi.spyOn(client.api, 'submitFeedback').mockResolvedValue({ ok: true })
-    fireEvent.click(screen.getByRole('button', { name: 'Thumbs up' }))
-    await waitFor(() => {
-      expect(feedback).toHaveBeenCalledWith('conv-old', 'old-a', 1)
-    })
   })
 })
 

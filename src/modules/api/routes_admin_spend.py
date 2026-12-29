@@ -25,7 +25,7 @@ from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
 from src.modules.platform.audit import record as audit_record
 from src.modules.platform.auth import UserRow
 from src.modules.platform.spend import SPEND_CAPS_KEY, PersistedSpendGuard
-from src.modules.platform.tables import t_audit_log, t_feedback, t_settings_kv
+from src.modules.platform.tables import t_audit_log, t_settings_kv
 
 __all__ = ["router_admin_spend"]
 
@@ -186,40 +186,3 @@ async def update_spend_caps(
         )
     )
     return value
-
-
-@router_admin_spend.get("/feedback")
-async def list_feedback(
-    limit: int = Query(default=50, ge=1, le=200),
-    admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
-) -> list[dict[str, Any]]:
-    """Return recent user feedback rows for admin review."""
-    _ = admin
-    res = await conn.execute(
-        sa.select(
-            t_feedback.c.id,
-            t_feedback.c.message_id,
-            t_feedback.c.user_id,
-            t_feedback.c.rating,
-            t_feedback.c.reason,
-            t_feedback.c.question_text,
-            t_feedback.c.answer_text,
-            t_feedback.c.created_at,
-        )
-        .order_by(t_feedback.c.created_at.desc())
-        .limit(limit)
-    )
-    return [
-        {
-            "id": str(row["id"]),
-            "message_id": str(row["message_id"]) if row["message_id"] else None,
-            "user_id": str(row["user_id"]) if row["user_id"] else None,
-            "rating": int(row["rating"]),
-            "reason": row["reason"],
-            "question_text": row["question_text"],
-            "answer_text": row["answer_text"],
-            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
-        }
-        for row in res.mappings().fetchall()
-    ]

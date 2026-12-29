@@ -102,6 +102,7 @@ class TestMigration0001:
         names = [r[0] for r in result.fetchall()]
         assert "housekeeping" in names
         assert "weekly_sync" in names
+        assert "feedback_digest" not in names  # ended by migration 0006
 
     async def test_llm_calls_day_is_generated(self, db_conn: AsyncConnection):
         """Insert a row and verify the generated ``day`` column is populated."""

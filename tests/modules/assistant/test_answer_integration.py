@@ -1,7 +1,7 @@
 """End-to-end checks of the chat pipeline against a real Postgres.
 
 Only the embedding model and the LLM are faked, so the search SQL, the cache,
-the spend rows and the feedback digest all run for real.
+and the spend rows all run for real.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.integrations.llm.base import Delta, Usage
 from src.modules.assistant import answer
-from src.modules.platform.feedback_digest import _adjust_chunk_scores, _invalidate_caches
 from src.modules.platform.settings import OneStopSettings
 from src.modules.retrieval.hybrid import introduction_chunks
 
@@ -151,13 +150,6 @@ class _World:
             events.append(json.loads(raw.removeprefix("data: ").strip()))
         return events
 
-    async def rate_down(self, message_id: str) -> None:
-        await self.sql(
-            "INSERT INTO onestop.feedback (message_id, user_id, rating) VALUES (:m, :u, -1)",
-            m=message_id,
-            u=self.user,
-        )
-
 
 @pytest.fixture
 async def world(db_conn: AsyncConnection) -> _World:
@@ -214,27 +206,6 @@ async def test_cache_hit_keeps_sources_and_citations(world: _World) -> None:
         m=hit[-1]["message_id"],
     )
     assert [r[0] for r in cited] == [world.chunk]
-
-
-async def test_two_negatives_across_messages_clear_the_cached_answer(world: _World) -> None:
-    await world.seed(restricted=False)
-    first = (await world.ask("when does the payroll key rotate"))[-1]["message_id"]
-    second = (await world.ask("when does the payroll key rotate"))[-1]["message_id"]
-
-    await world.rate_down(first)
-    assert await _invalidate_caches(world.conn, [first]) == []
-    await world.rate_down(second)
-    assert len(await _invalidate_caches(world.conn, [second])) == 1
-
-    await world.ask("when does the payroll key rotate")
-    assert _Provider.calls == 2
-
-
-async def test_feedback_adjusts_chunk_score(world: _World) -> None:
-    await world.seed(restricted=False)
-    await _adjust_chunk_scores(world.conn, [{"chunk_ids": [world.chunk]}], [])
-    rows = await world.sql("SELECT feedback_score FROM onestop.chunks WHERE id = :i", i=world.chunk)
-    assert float(rows[0][0]) == pytest.approx(-0.1)
 
 
 async def test_failed_call_is_recorded(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -150,7 +150,9 @@ async def test_picked_places_are_added_once_and_synced(
     )
     sources = {str(row.id): row.locator for row in rows}
     assert {"file_id": "f1", "name": "Plan.docx"} in sources.values()
-    jobs = await db_conn.execute(sa.select(t_jobs.c.payload).where(t_jobs.c.kind == SYNC_SOURCE_KIND))
+    jobs = await db_conn.execute(
+        sa.select(t_jobs.c.payload).where(t_jobs.c.kind == SYNC_SOURCE_KIND)
+    )
     assert set(sources) <= {payload["source_id"] for payload in jobs.scalars()}
 
     for bad in (

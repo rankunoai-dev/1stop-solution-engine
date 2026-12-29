@@ -696,7 +696,7 @@
   white-space: nowrap;
 }
 
-/* ─── Chat message group (bubble + sources + feedback) ───────── */
+/* ─── Chat message group (bubble + sources) ──────────────────── */
 .chat-message-group {
   display: flex;
   flex-direction: column;
@@ -834,47 +834,6 @@
   color: var(--color-text-muted);
   font-size: 0.75rem;
   flex-shrink: 0;
-}
-
-/* ─── Feedback bar ───────────────────────────────────────────── */
-.feedback-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: 720px;
-  padding: 0 var(--space-2);
-}
-
-.feedback-bar--done {
-  font-size: 0.8125rem;
-  color: var(--color-text-muted);
-  font-style: italic;
-}
-
-.feedback-bar__label {
-  font-size: 0.8125rem;
-  color: var(--color-text-muted);
-}
-
-.feedback-bar__btn {
-  background: none;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-2);
-  cursor: pointer;
-  font-size: 1rem;
-  transition: background var(--transition), border-color var(--transition);
-  line-height: 1.5;
-}
-
-.feedback-bar__btn:hover {
-  background: var(--color-surface-alt);
-  border-color: var(--color-border-focus);
-}
-
-.feedback-bar__btn--active {
-  background: var(--color-accent-light);
-  border-color: var(--color-accent);
 }
 
 /* ─── Tools page ─────────────────────────────────────────────── */
@@ -1200,7 +1159,7 @@
   max-width: 300px;
 }
 
-/* ─── Chat history, citations & feedback reason ─────────────── */
+/* ─── Chat history and citations ─────────────────────────────── */
 .chat-history {
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface-alt);
@@ -1253,25 +1212,6 @@
   color: var(--color-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.feedback-bar__controls {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.feedback-bar__reason {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.feedback-bar__reason-input {
-  min-width: 220px;
-  flex: 1;
 }
 
 .chat-scope-hint {

@@ -53,9 +53,6 @@ class RankingWeights:
     recency_months: int = 12
     """Age in months at which the recency multiplier reaches ``recency_min``."""
 
-    feedback_weight: float = 0.1
-    """Weight applied to ``chunk.feedback_score`` (clamped multiplier in [0.5, 1.5])."""
-
 
 @dataclass
 class ScoredChunk:
@@ -121,10 +118,7 @@ def _score(
         s *= weights.status_note_penalty
     if match.adr_status == AdrStatus.SUPERSEDED:
         s *= weights.superseded_penalty
-    s *= _recency(match.doc_date, weights)
-    fb_mult = max(0.5, min(1.5, 1.0 + match.feedback_score * weights.feedback_weight))
-    s *= fb_mult
-    return s
+    return s * _recency(match.doc_date, weights)
 
 
 def _scored(match: ChunkMatch, score: float) -> ScoredChunk:
