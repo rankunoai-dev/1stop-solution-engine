@@ -277,12 +277,12 @@ class TestLowScoreAbstains:
         asst_msg_result.scalar_one_or_none.return_value = uuid.uuid4()
 
         mock_conn.execute.side_effect = [
-            space_result,  # _get_internal_space_id
-            conv_row,  # _get_or_create_conversation select
             MagicMock(),  # _get_or_create_conversation insert
+            conv_row,  # _save_question: last message (none)
+            MagicMock(),  # _save_question: insert
+            MagicMock(),  # conversation moves to the top
             cache_miss,  # cache_lookup
             tool_result,  # _load_tool_names
-            MagicMock(),  # user message insert
             MagicMock(),  # assistant message insert
             MagicMock(),  # conversations update
         ]
@@ -347,6 +347,9 @@ class TestCitationsMappedToChunks:
 
         mock_conn.execute.side_effect = [
             MagicMock(),  # _get_or_create_conversation insert
+            conv_result,  # _save_question: last message (none)
+            MagicMock(),  # _save_question: insert
+            MagicMock(),  # conversation moves to the top
             cache_result,  # cache_lookup
             tool_result,  # _load_tool_names
             history_result,  # _load_history
@@ -357,7 +360,6 @@ class TestCitationsMappedToChunks:
             month_total,  # month total
             MagicMock(),  # guard.record (estimate)
             MagicMock(),  # guard.settle (actual)
-            MagicMock(),  # user message insert
             MagicMock(),  # assistant message insert
             MagicMock(),  # citation insert
             MagicMock(),  # cache write
@@ -428,8 +430,10 @@ class TestCacheHitCostsZero:
 
         mock_conn.execute.side_effect = [
             MagicMock(),  # _get_or_create_conversation insert
+            conv_result,  # _save_question: last message (none)
+            MagicMock(),  # _save_question: insert
+            MagicMock(),  # conversation moves to the top
             cache_hit_result,  # cache_lookup → hit
-            MagicMock(),  # user message insert
             MagicMock(),  # assistant message insert
             MagicMock(),  # conversations update
         ]
@@ -478,9 +482,10 @@ class TestCapReachedEvent:
         history_result.mappings.return_value.fetchall.return_value = []
 
         mock_conn.execute.side_effect = [
-            space_result,
-            conv_result,
-            MagicMock(),
+            MagicMock(),  # _get_or_create_conversation insert
+            conv_result,  # _save_question: last message (none)
+            MagicMock(),  # _save_question: insert
+            MagicMock(),  # conversation moves to the top
             cache_result,
             tool_result,
             history_result,
@@ -659,7 +664,8 @@ class TestChatRagHardening:
                 )
             )
 
-        assert events_order == ["commit", "close", "stream_start", "reopen"]
+        # The first commit saves the question.
+        assert events_order == ["commit", "commit", "close", "stream_start", "reopen"]
         assert guard_mock.settle.call_args.args[0] is second_conn
         second_conn.commit.assert_awaited()
         second_conn.close.assert_awaited()
@@ -705,15 +711,14 @@ class TestChatRagHardening:
         assert params.can_see_restricted is True
         assert params.min_cosine_similarity == MIN_COSINE_SIMILARITY
 
-    async def test_persist_turn_preserves_actual_citation_labels(self) -> None:
-        from src.modules.assistant.answer import _persist_turn  # noqa: PLC0415
+    async def test_saved_answer_keeps_actual_citation_labels(self) -> None:
+        from src.modules.assistant.answer import _save_answer  # noqa: PLC0415
 
         conn = AsyncMock()
         chunk = _make_scored_chunk()
-        await _persist_turn(
+        await _save_answer(
             conn,
             uuid.uuid4(),
-            "q",
             "See [3].",
             abstained=False,
             cache_hit=False,
@@ -723,6 +728,6 @@ class TestChatRagHardening:
             cited_chunks=[chunk],
             cited_labels=[3],
         )
-        cit_call = conn.execute.call_args_list[2][0][0]
+        cit_call = conn.execute.call_args_list[1][0][0]
         params = cit_call.compile().params
         assert params["citation_index"] == 3

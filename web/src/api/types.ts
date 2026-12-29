@@ -100,6 +100,8 @@ export interface ConversationDetail {
   channel: string
   created_at: string | null
   last_message_at: string | null
+  /** For the last question: answered, being answered now, or it failed. */
+  answer_state?: 'done' | 'in_progress' | 'failed'
   messages: ConversationMessage[]
 }
 

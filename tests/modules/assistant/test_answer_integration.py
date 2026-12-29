@@ -134,13 +134,18 @@ class _World:
         )
 
     async def ask(
-        self, question: str, *, is_admin: bool = False, tool: uuid.UUID | None = None
+        self,
+        question: str,
+        *,
+        is_admin: bool = False,
+        tool: uuid.UUID | None = None,
+        conversation: str | None = None,
     ) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
         async for raw in answer.answer_stream(
             self.conn,
             question,
-            None,
+            uuid.UUID(conversation) if conversation else None,
             tool,
             self.user,
             self.space,
@@ -318,3 +323,50 @@ async def test_introduction_follows_the_found_chunks(world: _World) -> None:
     events = await world.ask("When does the payroll key rotate?", tool=world.tool)
     sources = next(e for e in events if e["type"] == "sources")
     assert [i["path"] for i in sources["items"]] == ["pay.md", "1stop.md"]
+
+
+async def _messages(world: _World, conversation: str) -> list[tuple[str, str]]:
+    rows = await world.sql(
+        "SELECT role, content FROM onestop.messages"
+        " WHERE conversation_id = CAST(:c AS uuid) ORDER BY created_at",
+        c=conversation,
+    )
+    return [(r[0], r[1]) for r in rows]
+
+
+async def test_question_is_saved_before_the_answer(world: _World) -> None:
+    await world.seed(restricted=False)
+    stream = answer.answer_stream(
+        world.conn, "payroll key?", None, None, world.user, world.space, settings=world.settings
+    )
+    await anext(stream)
+    event = json.loads((await anext(stream)).removeprefix("data: "))
+    conversation = event["conversation_id"]
+    assert await _messages(world, conversation) == [("user", "payroll key?")]
+    assert answer.is_answering(uuid.UUID(conversation))
+    async for _ in stream:
+        pass
+    assert [role for role, _ in await _messages(world, conversation)] == ["user", "assistant"]
+    assert not answer.is_answering(uuid.UUID(conversation))
+
+
+async def test_try_again_does_not_save_the_question_twice(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.seed(restricted=False)
+    monkeypatch.setattr(_Provider, "fail", True)
+    failed = await world.ask("payroll key?")
+    conversation = failed[-1]["conversation_id"]
+    assert failed[-1]["type"] == "error"
+    assert not answer.is_answering(uuid.UUID(conversation))
+    # Another question first: the failed one must not reach the model as history.
+    await world.ask("other payroll question?", conversation=conversation)
+    assert await answer._load_history(world.conn, uuid.UUID(conversation)) == []
+
+    monkeypatch.setattr(_Provider, "fail", False)
+    done = await world.ask("other payroll question?", conversation=conversation)
+    assert done[-1]["type"] == "done"
+    assert [m[0] for m in await _messages(world, conversation)] == ["user", "user", "assistant"]
+    history = await answer._load_history(world.conn, uuid.UUID(conversation))
+    assert [m.role for m in history] == ["user", "assistant"]
+    assert history[0].content == "other payroll question?"

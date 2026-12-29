@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import current_user, get_db_conn, streaming_user
-from src.modules.assistant.answer import answer_stream
+from src.modules.assistant.answer import answer_stream, is_answering
 from src.modules.assistant.events import ErrorEvent, encode_sse
 from src.modules.platform.auth import UserRow
 from src.modules.platform.db import get_engine
@@ -265,7 +265,8 @@ async def get_conversation(
         conn: Database connection.
 
     Returns:
-        Dict with ``id``, ``channel``, and ``messages`` (each with
+        Dict with ``id``, ``channel``, ``answer_state`` (``done``,
+        ``in_progress`` or ``failed``) and ``messages`` (each with
         ``id``, ``role``, ``content``, ``abstained``, ``cache_hit``,
         ``created_at``, ``citations``).
 
@@ -288,6 +289,9 @@ async def get_conversation(
     conv_row = conv_result.mappings().fetchone()
     if conv_row is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
+
+    # Read first: an answer that is saved in the meantime then shows as done.
+    answering = is_answering(conversation_id)
 
     # Load messages
     msg_result = await conn.execute(
@@ -358,8 +362,14 @@ async def get_conversation(
         for row in msg_rows
     ]
 
+    # A question at the end has no answer yet: it is being written, or it failed.
+    state = "done"
+    if msg_rows and msg_rows[-1]["role"] == "user":
+        state = "in_progress" if answering else "failed"
+
     return {
         "id": str(conv_row["id"]),
         "channel": conv_row["channel"],
+        "answer_state": state,
         "messages": messages,
     }

@@ -8,6 +8,7 @@ import {
   createElement,
 } from 'react'
 import { api, clearCsrfToken, setCsrfToken } from '../api/client'
+import { clearChats } from '../lib/chatStore'
 import type { UserInfo } from '../api/types'
 
 interface AuthState {
@@ -47,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // ignore errors on logout
     }
     clearCsrfToken()
+    clearChats()
     setUser(null)
     window.location.href = '/login'
   }, [])

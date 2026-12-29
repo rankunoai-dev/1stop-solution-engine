@@ -279,6 +279,26 @@ class TestGetConversation:
         assert isinstance(data["messages"], list)
         assert len(data["messages"]) >= 1
 
+        # The last message is a question: its answer failed, or is being written.
+        assert data["answer_state"] == "failed"
+        with patch("src.modules.api.routes_chat.is_answering", return_value=True):
+            resp = await client.get(
+                f"/api/v1/conversations/{conv_id}", headers={"X-Session-Token": token}
+            )
+        assert resp.json()["answer_state"] == "in_progress"
+        await db_conn.execute(
+            sa.insert(t_messages).values(
+                conversation_id=conv_id,
+                role="assistant",
+                content="hi",
+                created_at=sa.text("clock_timestamp()"),
+            )
+        )
+        resp = await client.get(
+            f"/api/v1/conversations/{conv_id}", headers={"X-Session-Token": token}
+        )
+        assert resp.json()["answer_state"] == "done"
+
     async def test_404_for_nonexistent(self, client: AsyncClient, db_conn: AsyncConnection) -> None:
         token, _ = await _login(client, db_conn, "get_conv_404@test.com")
         resp = await client.get(

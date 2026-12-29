@@ -7,6 +7,7 @@ import { MessageBubble } from '../src/components/MessageBubble'
 import { ChatPage } from '../src/pages/ChatPage'
 import * as client from '../src/api/client'
 import * as sse from '../src/api/sse'
+import { clearChats } from '../src/lib/chatStore'
 import type { SSEEvent } from '../src/api/types'
 
 const STAFF_USER = {
@@ -69,6 +70,7 @@ describe('streamChat request payload', () => {
 
 describe('ChatPage StrictMode, New Chat, and History', () => {
   beforeEach(() => {
+    clearChats()
     vi.restoreAllMocks()
     Element.prototype.scrollIntoView = vi.fn()
     vi.spyOn(client.api, 'me').mockResolvedValue(STAFF_USER)
@@ -174,6 +176,7 @@ describe('ChatPage StrictMode, New Chat, and History', () => {
 
 describe('ChatPage tool filter', () => {
   it('says which tool was searched when nothing was found in it', async () => {
+    clearChats()
     vi.restoreAllMocks()
     Element.prototype.scrollIntoView = vi.fn()
     vi.spyOn(client.api, 'me').mockResolvedValue(STAFF_USER)
@@ -206,5 +209,34 @@ describe('ChatPage tool filter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
     expect(await screen.findByText(/Only Tool A was searched/)).toBeInTheDocument()
+  })
+})
+
+describe('ChatPage failed question', () => {
+  it('keeps the question on screen with a Try again button', async () => {
+    clearChats()
+    vi.restoreAllMocks()
+    Element.prototype.scrollIntoView = vi.fn()
+    vi.spyOn(client.api, 'me').mockResolvedValue(STAFF_USER)
+    vi.spyOn(client.api, 'listTools').mockResolvedValue([])
+    vi.spyOn(client.api, 'listConversations').mockResolvedValue([])
+    const stream = vi.spyOn(sse, 'streamChat').mockImplementation(async function* () {
+      yield { type: 'error', code: 'rate_limited', detail: 'Please wait.', conversation_id: '' }
+    })
+    render(
+      <MemoryRouter initialEntries={['/chat']}>
+        <AuthProvider>
+          <ChatPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'My question' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Please wait.')
+    expect(screen.getByText('My question')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(stream).toHaveBeenCalledTimes(2))
+    expect(screen.getAllByText('My question')).toHaveLength(1)
   })
 })

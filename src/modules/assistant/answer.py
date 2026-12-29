@@ -1,7 +1,7 @@
 """Answer generation pipeline (R1.12, ARCHITECTURE §8.1).
 
 Ten-step pipeline:
-  1-2  Emit status:searching
+  1-2  Emit status:searching; save the question
   3    Cache lookup → hit: stream cached, done
   4    Retrieve chunks; emit sources
   5    Abstain if top score < threshold and the tool has no introduction
@@ -9,7 +9,7 @@ Ten-step pipeline:
   7    Build LLM messages; emit status:answering
   8    Stream tokens; emit token + citation events as [n] markers appear
   9    Post-check: strip unknown markers; detect abstain
-  10   Persist messages + citations; write cache; emit done
+  10   Save answer + citations; write cache; emit done
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ from src.modules.retrieval.ranking import (
     rank_chunks,
 )
 
-__all__ = ["answer_stream"]
+__all__ = ["answer_stream", "is_answering"]
 
 _logger = logging.getLogger(__name__)
 
@@ -105,6 +105,16 @@ class _CachedChunk:
     heading_path: list[str]
     doc_date: str | None
     url: str | None
+
+
+# Conversations whose answer is being written now.  Kept in memory: the app runs as
+# one process, and after a restart no answer is being written.
+_answering: set[uuid.UUID] = set()
+
+
+def is_answering(conversation_id: uuid.UUID) -> bool:
+    """Return True while an answer for this conversation is being written."""
+    return conversation_id in _answering
 
 
 # Module-level embedder; lazily initialised on first request.
@@ -216,10 +226,10 @@ async def _get_or_create_conversation(
 
 
 async def _load_history(conn: AsyncConnection, conversation_id: uuid.UUID) -> list[Message]:
-    """Load the last ``MAX_HISTORY_TURNS`` messages for the conversation.
+    """Load the last ``MAX_HISTORY_TURNS`` answered questions of the conversation.
 
-    Fetches in DESC order (newest first), then reverses to chronological order
-    for the LLM message list.
+    Questions without an answer are left out: the one being asked now, and
+    earlier ones that failed.
 
     Args:
         conn: Active async database connection.
@@ -228,6 +238,7 @@ async def _load_history(conn: AsyncConnection, conversation_id: uuid.UUID) -> li
     Returns:
         List of :class:`Message` objects in chronological order.
     """
+    limit = MAX_HISTORY_TURNS * 2
     result = await conn.execute(
         sa.select(t_messages.c.role, t_messages.c.content)
         .where(
@@ -235,14 +246,17 @@ async def _load_history(conn: AsyncConnection, conversation_id: uuid.UUID) -> li
             t_messages.c.content.is_not(None),
         )
         .order_by(t_messages.c.created_at.desc())
-        .limit(MAX_HISTORY_TURNS * 2)
+        .limit(limit + 1)
     )
-    rows = result.mappings().fetchall()
-    return [
-        Message(role=str(row["role"]), content=str(row["content"]))  # type: ignore[arg-type]
-        for row in reversed(rows)
-        if row["content"] is not None
-    ]
+    history: list[Message] = []
+    question: Message | None = None
+    for row in reversed(result.mappings().fetchall()):
+        if row["role"] == "user":
+            question = Message(role="user", content=str(row["content"]))
+        elif question is not None:
+            history += [question, Message(role="assistant", content=str(row["content"]))]
+            question = None
+    return history[-limit:]
 
 
 async def _load_tool_names(
@@ -414,11 +428,43 @@ def _build_provider(settings: OneStopSettings) -> LLMProviderProtocol:
     raise NotImplementedError(msg)
 
 
-async def _persist_turn(
+async def _save_question(conn: AsyncConnection, conversation_id: uuid.UUID, text: str) -> None:
+    """Save the question before the answer is written, so it is never lost.
+
+    Asking the same question again after a failure continues with the saved one.
+    """
+    last = await conn.execute(
+        sa.select(t_messages.c.role, t_messages.c.content)
+        .where(t_messages.c.conversation_id == conversation_id)
+        .order_by(t_messages.c.created_at.desc())
+        .limit(1)
+    )
+    row = last.mappings().fetchone()
+    if row is None or row["role"] != "user" or row["content"] != text:
+        await conn.execute(
+            sa.insert(t_messages).values(
+                conversation_id=conversation_id,
+                role="user",
+                content=text,
+                created_at=sa.text("clock_timestamp()"),
+            )
+        )
+    await _touch_conversation(conn, conversation_id)
+
+
+async def _touch_conversation(conn: AsyncConnection, conversation_id: uuid.UUID) -> None:
+    """Move the conversation to the top of the user's list."""
+    await conn.execute(
+        sa.update(t_conversations)
+        .where(t_conversations.c.id == conversation_id)
+        .values(last_message_at=sa.text("now()"))
+    )
+
+
+async def _save_answer(
     conn: AsyncConnection,
     conversation_id: uuid.UUID,
-    user_content: str,
-    assistant_content: str,
+    content: str,
     *,
     abstained: bool,
     cache_hit: bool,
@@ -428,36 +474,14 @@ async def _persist_turn(
     cited_chunks: Sequence[ScoredChunk | _CachedChunk],
     cited_labels: list[int] | None = None,
 ) -> uuid.UUID:
-    """Persist both messages for a turn and their citations.
-
-    Inserts a user message row, an assistant message row (with
-    ``clock_timestamp()`` so ordering within a single transaction is
-    deterministic), one citation row per cited chunk preserving the original
-    ``[n]`` label, and updates ``conversations.last_message_at``.
-    """
-    user_msg_id = uuid.uuid4()
-    await conn.execute(
-        sa.insert(t_messages).values(
-            id=user_msg_id,
-            conversation_id=conversation_id,
-            role="user",
-            content=user_content,
-            abstained=False,
-            cache_hit=False,
-            input_tokens=None,
-            output_tokens=None,
-            cost_usd=None,
-            created_at=sa.text("clock_timestamp()"),
-        )
-    )
-
+    """Save the answer and one citation row per cited chunk, with its ``[n]`` label."""
     assistant_msg_id = uuid.uuid4()
     await conn.execute(
         sa.insert(t_messages).values(
             id=assistant_msg_id,
             conversation_id=conversation_id,
             role="assistant",
-            content=assistant_content,
+            content=content,
             abstained=abstained,
             cache_hit=cache_hit,
             input_tokens=input_tokens,
@@ -481,12 +505,7 @@ async def _persist_turn(
             )
         )
 
-    await conn.execute(
-        sa.update(t_conversations)
-        .where(t_conversations.c.id == conversation_id)
-        .values(last_message_at=sa.text("now()"))
-    )
-
+    await _touch_conversation(conn, conversation_id)
     return assistant_msg_id
 
 
@@ -515,7 +534,7 @@ async def answer_stream(
 
     Pipeline steps:
         1. Emit ``status:searching``.
-        2. Resolve ``space_id`` if not provided.
+        2. Resolve ``space_id`` if not provided; save the question.
         3. Cache lookup — on hit, stream the cached answer and exit.
         4. Embed query, run hybrid search, rank chunks, emit ``SourcesEvent``.
         5. Abstain if no chunks score ``ABSTAIN_THRESHOLD`` and the tool has no
@@ -524,7 +543,7 @@ async def answer_stream(
         7. Build messages, emit ``status:answering``.
         8. Stream tokens; detect and emit ``CitationEvent`` per ``[n]`` marker.
         9. Post-check: strip unknown citations, detect abstain in final text.
-        10. Persist turn and citations; write cache; emit ``DoneEvent``.
+        10. Save the answer and citations; write cache; emit ``DoneEvent``.
 
     Args:
         conn: Open ``AsyncConnection`` inside an active transaction.
@@ -549,6 +568,7 @@ async def answer_stream(
         settings = get_onestop_settings()
 
     conversation_id_str = ""
+    conversation_uuid: uuid.UUID | None = None
 
     # Step 1: emit searching status
     yield encode_sse(StatusEvent(state="searching", conversation_id=""))
@@ -567,6 +587,12 @@ async def answer_stream(
             host_tool_id=scope_tool_id,
         )
         conversation_id_str = str(conversation_uuid)
+        _answering.add(conversation_uuid)
+        await _save_question(conn, conversation_uuid, message)
+        if reopen is not None:
+            await conn.commit()
+        # Tells the browser the conversation, so it can list a new chat at once.
+        yield encode_sse(StatusEvent(state="searching", conversation_id=conversation_id_str))
 
         # Step 3: cache lookup (skip global cache on follow-up turns in an existing conversation)
         cache_key = build_cache_key(space_id, message, scope_tool_id)
@@ -607,10 +633,9 @@ async def answer_stream(
                         conversation_id=conversation_id_str,
                     )
                 )
-            assistant_msg_id = await _persist_turn(
+            assistant_msg_id = await _save_answer(
                 conn,
                 conversation_uuid,
-                message,
                 cached.answer,
                 abstained=False,
                 cache_hit=True,
@@ -689,10 +714,9 @@ async def answer_stream(
         # Step 5: abstain if no relevant results
         if not context_chunks:
             abstain_text = "I couldn't find this in the documentation."
-            assistant_msg_id = await _persist_turn(
+            assistant_msg_id = await _save_answer(
                 conn,
                 conversation_uuid,
-                message,
                 abstain_text,
                 abstained=True,
                 cache_hit=False,
@@ -874,10 +898,9 @@ async def answer_stream(
             cited_chunks = [context_chunks[n - 1] for n in sorted_valid_labels]
 
             # Step 10: persist, maybe cache, emit done
-            assistant_msg_id = await _persist_turn(
+            assistant_msg_id = await _save_answer(
                 conn,
                 conversation_uuid,
-                message,
                 final_text,
                 abstained=abstained,
                 cache_hit=False,
@@ -932,3 +955,6 @@ async def answer_stream(
                 conversation_id=conversation_id_str,
             )
         )
+    finally:
+        if conversation_uuid is not None:
+            _answering.discard(conversation_uuid)

@@ -1214,6 +1214,19 @@
   text-underline-offset: 2px;
 }
 
+.chat-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 720px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius-sm);
+  color: var(--color-error);
+  font-size: 0.875rem;
+}
+
 .chat-scope-hint {
   margin-top: var(--space-2);
   font-size: 0.875rem;
