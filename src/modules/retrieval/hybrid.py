@@ -85,10 +85,10 @@ class ChunkMatch:
 _HYBRID_SQL = """\
 WITH params AS (
   SELECT
-    :space_id::uuid                        AS space_id,
-    :qvec::vector                          AS qvec,
+    CAST(:space_id AS uuid)                AS space_id,
+    CAST(:qvec AS vector)                  AS qvec,
     websearch_to_tsquery('english', :q)    AS tsq,
-    :q::text                               AS qtext
+    CAST(:q AS text)                       AS qtext
 ),
 vec AS (
   SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> p.qvec) AS r
@@ -96,7 +96,7 @@ vec AS (
   WHERE c.space_id = p.space_id
     AND c.is_active
     AND (NOT c.restricted OR :can_see_restricted)
-    AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
+    AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid) OR :include_catalog)
   ORDER BY c.embedding <=> p.qvec
   LIMIT 40
 ),
@@ -106,7 +106,7 @@ kw AS (
   WHERE c.space_id = p.space_id
     AND c.is_active
     AND (NOT c.restricted OR :can_see_restricted)
-    AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
+    AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid) OR :include_catalog)
     AND c.fts @@ p.tsq
   ORDER BY ts_rank_cd(c.fts, p.tsq) DESC
   LIMIT 40
@@ -119,7 +119,7 @@ name AS (
   WHERE c.space_id = p.space_id
     AND c.is_active
     AND (NOT c.restricted OR :can_see_restricted)
-    AND (:tool_id::uuid IS NULL OR c.tool_id = :tool_id::uuid OR :include_catalog)
+    AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid) OR :include_catalog)
     AND t.name % p.qtext
   LIMIT 20
 ),

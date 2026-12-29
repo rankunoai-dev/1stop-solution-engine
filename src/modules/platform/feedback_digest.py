@@ -225,7 +225,7 @@ async def _adjust_chunk_scores(
             sa.text(
                 "UPDATE onestop.chunks"
                 " SET feedback_score = GREATEST(-1.0, LEAST(1.0, feedback_score + :delta))"
-                " WHERE id = :chunk_id::uuid"
+                " WHERE id = CAST(:chunk_id AS uuid)"
             ),
             {"delta": delta, "chunk_id": cid},
         )
