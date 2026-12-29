@@ -6,8 +6,8 @@ Tables changed:
   this changed.
   schedules — removes feedback_digest; users can no longer rate answers.
 
-The stored revision of every synced source is cleared, so the next sync reads all
-documents once more, fills in the new column and writes the new chunk headers.
+Every synced source is read once more, which fills in the new column and writes the
+new chunk headers.
 
 Revision ID: 0006
 Revises: 0005
@@ -33,12 +33,23 @@ def upgrade() -> None:
         "UPDATE onestop.sources SET last_revision = NULL "
         "WHERE kind IN ('github_repo', 'drive_file')"
     )
-    # Published tool cards and FAQs are not in a source: index them once more too.
+    # Read every source once more, and index the published tool cards and FAQs again.
+    # Ten minutes later, so a server that still runs the old version does not do it.
     op.execute(
         """
-        INSERT INTO onestop.jobs (kind, payload, idempotency_key)
+        INSERT INTO onestop.jobs (kind, payload, idempotency_key, run_after)
+        SELECT 'ingestion.sync_source', jsonb_build_object('source_id', id),
+               'sync-again-0006-' || id, now() + interval '10 minutes'
+        FROM onestop.sources
+        WHERE status = 'active' AND kind IN ('github_repo', 'drive_file')
+        ON CONFLICT DO NOTHING
+        """
+    )
+    op.execute(
+        """
+        INSERT INTO onestop.jobs (kind, payload, idempotency_key, run_after)
         SELECT 'ingestion.index_document', jsonb_build_object('document_id', d.id),
-               'index-again-' || d.current_version_id
+               'index-again-0006-' || d.current_version_id, now() + interval '10 minutes'
         FROM onestop.documents d
         JOIN onestop.sources s ON s.id = d.source_id
         WHERE s.kind NOT IN ('github_repo', 'drive_file')
