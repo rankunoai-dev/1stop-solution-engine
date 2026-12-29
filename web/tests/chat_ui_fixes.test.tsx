@@ -181,7 +181,8 @@ describe('ChatPage tool filter', () => {
     Element.prototype.scrollIntoView = vi.fn()
     vi.spyOn(client.api, 'me').mockResolvedValue(STAFF_USER)
     vi.spyOn(client.api, 'listTools').mockResolvedValue([
-      { id: 't-a', name: 'Tool A', slug: 'tool-a', summary: null },
+      { id: 't-a', name: 'Tool A', slug: 'tool-a', summary: null, has_documents: true },
+      { id: 't-b', name: 'Empty Tool', slug: 'empty', summary: null, has_documents: false },
     ])
     vi.spyOn(client.api, 'listConversations').mockResolvedValue([])
     vi.spyOn(sse, 'streamChat').mockImplementation(async function* () {
@@ -205,6 +206,7 @@ describe('ChatPage tool filter', () => {
       </MemoryRouter>,
     )
     await screen.findByRole('option', { name: 'Tool A' })
+    expect(screen.queryByRole('option', { name: 'Empty Tool' })).toBeNull()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'What is Tool B?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 

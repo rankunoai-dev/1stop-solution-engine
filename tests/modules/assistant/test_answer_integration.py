@@ -324,6 +324,11 @@ async def test_introduction_follows_the_found_chunks(world: _World) -> None:
     sources = next(e for e in events if e["type"] == "sources")
     assert [i["path"] for i in sources["items"]] == ["pay.md", "1stop.md"]
 
+    # Without a chosen tool, the AI still learns what each found tool is for.
+    events = await world.ask("Which tool rotates the payroll key?")
+    sources = next(e for e in events if e["type"] == "sources")
+    assert [i["path"] for i in sources["items"]] == ["pay.md", "1stop.md"]
+
 
 async def _messages(world: _World, conversation: str) -> list[tuple[str, str]]:
     rows = await world.sql(
@@ -370,3 +375,27 @@ async def test_try_again_does_not_save_the_question_twice(
     history = await answer._load_history(world.conn, uuid.UUID(conversation))
     assert [m.role for m in history] == ["user", "assistant"]
     assert history[0].content == "other payroll question?"
+
+
+async def test_follow_up_uses_the_questions_and_sources_before_it(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.seed(restricted=False)
+    first = await world.ask("when does the payroll key rotate")
+    conversation = first[-1]["conversation_id"]
+
+    asked: list[str] = []
+
+    class _Unrelated:
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            asked.extend(texts)
+            return [[0.0, 1.0] + [0.0] * 382 for _ in texts]
+
+    # The search itself finds nothing for these words; the cited source still comes along.
+    monkeypatch.setattr(answer, "_get_embedder", lambda _s: _Unrelated())
+    events = await world.ask("which is better", conversation=conversation)
+    assert asked == ["when does the payroll key rotate\nwhich is better"]
+    assert [i["path"] for i in _of(events, "sources")[0]["items"]] == ["pay.md"]
+
+    await world.sql("UPDATE onestop.chunks SET restricted = true WHERE id = :i", i=world.chunk)
+    assert _of(await world.ask("and now", conversation=conversation), "abstain")

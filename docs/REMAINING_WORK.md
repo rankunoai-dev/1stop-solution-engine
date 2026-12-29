@@ -13,8 +13,7 @@ This document lists what is not built, not connected, not good enough yet, or no
 | # | Item | Why it matters | Section |
 | --- | --- | --- | --- |
 | 1 | The Google Drive import of the tool list has never run against the real sheet | The tool list cannot be trusted to update itself yet | 2.1 |
-| 2 | Follow-up questions do not search well | "And on production?" finds nothing useful | 4 |
-| 3 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
+| 2 | The Railway and Supabase deployment is untested | It has only run in Docker on a laptop | 5 |
 
 ## 2. Google Drive and GitHub
 
@@ -64,7 +63,7 @@ A test of the running app covered 42 questions and actions on two small public r
 
 | Problem | Example | Suggested fix |
 | --- | --- | --- |
-| **Follow-up questions search badly.** Only the new message is used for the search. | "And on production?" failed. | Add the previous question to the search text. |
+| **Follow-up questions are tested on one conversation only.** They are now searched together with the last two questions. | "Which is better" after two questions about tools | Collect real conversations and add them to the evaluation set. |
 | **Outdated documents are trusted.** | An answer said 10 results, as the old document did. | Correct the document, or give newer documents priority. |
 | **No automatic retry.** | When the AI provider is busy, the user sees an error. | Retry once or twice after a short wait. |
 | **Very long questions give the wrong message.** | Over 4,000 characters shows "Connection error". | Say that the question is too long. |

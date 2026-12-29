@@ -56,6 +56,7 @@ class TestListToolsUnit:
                 "name": "Rank Engine",
                 "slug": "rank-engine",
                 "summary": "Ranks things",
+                "has_documents": True,
             }
         ]
 
@@ -87,6 +88,7 @@ class TestListToolsUnit:
                 "name": "Beta Tool",
                 "slug": "beta-tool",
                 "summary": None,
+                "has_documents": True,
             }
         ]
 

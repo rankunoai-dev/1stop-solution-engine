@@ -65,12 +65,19 @@ from src.modules.platform.tables import (
     t_spaces,
     t_tools,
 )
-from src.modules.retrieval.hybrid import RetrievalParams, hybrid_search, introduction_chunks
+from src.modules.retrieval.hybrid import (
+    RetrievalParams,
+    discussed_chunks,
+    hybrid_search,
+    introduction_chunks,
+)
 from src.modules.retrieval.ranking import (
     RankingWeights,
     ScoredChunk,
+    add_discussed,
     add_introduction,
     doc_cap,
+    merge_matches,
     rank_chunks,
 )
 
@@ -86,6 +93,9 @@ ABSTAIN_THRESHOLD: float = 0.005
 MIN_COSINE_SIMILARITY: float = 0.35
 MAX_CONTEXT_CHUNKS: int = 8
 INTRODUCTION_CHUNKS: int = 3
+DISCUSSED_CHUNKS: int = 4
+FOUND_TOOLS_INTRODUCED: int = 3
+FOUND_TOOL_INTRODUCTION_CHUNKS: int = 2
 MAX_HISTORY_TURNS: int = 3
 MAX_OUTPUT_TOKENS: int = 600
 TEMPERATURE: float = 0.2
@@ -259,6 +269,45 @@ async def _load_history(conn: AsyncConnection, conversation_id: uuid.UUID) -> li
     return history[-limit:]
 
 
+# Words that point back to something said before.
+_POINTING = """
+it its that this these those they them their one ones both either neither same other
+others another former latter
+"""
+_POINTING_WORDS = frozenset(_POINTING.split())
+
+# Words that mean nothing on their own.
+_EMPTY = """
+a an and are as at be best better but by can cheaper compare could difference do does
+easier else example examples explain faster for from give good had has have help how i
+if in is less like me more most my no not of ok okay on or please recommend say should
+show simpler so some tell than thanks the then there to too us use using want was we
+what when where which who why will with worse worst would yes you your
+"""
+_EMPTY_WORDS = frozenset(_EMPTY.split())
+
+
+def _earlier_questions(history: list[Message]) -> list[str]:
+    """Return the last two questions of the conversation."""
+    return [m.content for m in history if m.role == "user"][-2:]
+
+
+def _search_texts(message: str, history: list[Message]) -> list[str]:
+    """Return the texts to search for: the question, and with the questions before it.
+
+    "Which is better?" says nothing alone and would find any text with "better" in it,
+    so such a question is searched only together with the last two questions.
+    """
+    earlier = _earlier_questions(history)
+    if not earlier:
+        return [message]
+    together = "\n".join([*earlier, message])
+    words = set(re.findall(r"\w+", message.lower()))
+    if words & _POINTING_WORDS or words <= _EMPTY_WORDS:
+        return [together]
+    return [message, together]
+
+
 async def _load_tool_names(
     conn: AsyncConnection,
     tool_ids: list[uuid.UUID],
@@ -351,6 +400,7 @@ def _build_doc_user_message(
     chunks: list[ScoredChunk],
     tool_names: dict[uuid.UUID, str],
     question: str,
+    earlier: Sequence[str] = (),
 ) -> str:
     """Build the user message containing doc blocks and the question.
 
@@ -361,6 +411,7 @@ def _build_doc_user_message(
         chunks: Scored and ranked context chunks.
         tool_names: Mapping of tool UUID → display name.
         question: The user's original question.
+        earlier: The questions before it, when it means little without them.
 
     Returns:
         The formatted user message string.
@@ -383,6 +434,20 @@ def _build_doc_user_message(
         parts.append(
             f'<doc id="{i}" tool="{tool_name}" path="{path_attr}"'
             f' section="{section}"{date_attr}>\n{safe_text}\n</doc>'
+        )
+    if earlier:
+        asked = "\n".join(f"- {_neutralise_prompt_tags(text)}" for text in earlier)
+        parts.append(
+            "The question below continues the conversation. Answer it for the tools and"
+            f" topics of the questions before it:\n{asked}\n"
+            "If it compares tools, the answer is what the docs say about each of them."
+        )
+    names = list(dict.fromkeys(tool_names.get(c.tool_id, str(c.tool_id)) for c in chunks))
+    if len(names) > 1:
+        listed = ", ".join(_neutralise_prompt_tags(name) for name in names)
+        parts.append(
+            f"The docs come from {len(names)} tools: {listed}. If the question asks which tool"
+            " to use, check the docs of each one and name every tool that fits."
         )
     safe_question = _neutralise_prompt_tags(question)
     parts.append(f"<question>{safe_question}</question>")
@@ -536,7 +601,9 @@ async def answer_stream(
         1. Emit ``status:searching``.
         2. Resolve ``space_id`` if not provided; save the question.
         3. Cache lookup — on hit, stream the cached answer and exit.
-        4. Embed query, run hybrid search, rank chunks, emit ``SourcesEvent``.
+        4. Embed query, run hybrid search, rank chunks, emit ``SourcesEvent``.  A
+           follow-up is searched together with the questions before it, and gets the
+           chunks that the last answers cited.
         5. Abstain if no chunks score ``ABSTAIN_THRESHOLD`` and the tool has no
            introduction (1stop.md or README).
         6. Reserve spend.
@@ -661,22 +728,28 @@ async def answer_stream(
             return
 
         # Step 4: embed query off the event loop, retrieve, rank
+        history = [] if conversation_id_in is None else await _load_history(conn, conversation_uuid)
+        queries = _search_texts(message, history)
         embedder = _get_embedder(settings)
-        vectors = await asyncio.to_thread(embedder.embed, [message])
-        query_vector = vectors[0]
+        vectors = await asyncio.to_thread(embedder.embed, queries)
 
-        matches = await hybrid_search(
-            conn,
-            RetrievalParams(
-                space_id=space_id,
-                query=message,
-                query_vector=query_vector,
-                tool_id=scope_tool_id,
-                # A chosen tool is a promise: never answer from another tool.
-                include_catalog=scope_tool_id is None,
-                can_see_restricted=is_admin,
-                min_cosine_similarity=MIN_COSINE_SIMILARITY,
-            ),
+        matches = merge_matches(
+            *[
+                await hybrid_search(
+                    conn,
+                    RetrievalParams(
+                        space_id=space_id,
+                        query=query,
+                        query_vector=vector,
+                        tool_id=scope_tool_id,
+                        # A chosen tool is a promise: never answer from another tool.
+                        include_catalog=scope_tool_id is None,
+                        can_see_restricted=is_admin,
+                        min_cosine_similarity=MIN_COSINE_SIMILARITY,
+                    ),
+                )
+                for query, vector in zip(queries, vectors, strict=True)
+            ]
         )
 
         context_chunks = rank_chunks(
@@ -688,12 +761,34 @@ async def answer_stream(
         )
         if context_chunks and context_chunks[0].score < ABSTAIN_THRESHOLD:
             context_chunks = []
+        if history:
+            discussed = await discussed_chunks(
+                conn,
+                conversation_uuid,
+                tool_id=scope_tool_id,
+                can_see_restricted=is_admin,
+                limit=DISCUSSED_CHUNKS,
+            )
+            context_chunks = add_discussed(context_chunks, discussed, MAX_CONTEXT_CHUNKS)
         if scope_tool_id is not None:
             # The introduction can answer "what is this tool" when the search finds nothing.
             introduction = await introduction_chunks(
                 conn, scope_tool_id, can_see_restricted=is_admin, limit=INTRODUCTION_CHUNKS
             )
             context_chunks = add_introduction(context_chunks, introduction)
+        else:
+            # A found section can be a technical detail.  The introduction says what the
+            # tool is for, so "which tool can help" sees every tool that was found.
+            for found_tool in list(dict.fromkeys(c.tool_id for c in context_chunks))[
+                :FOUND_TOOLS_INTRODUCED
+            ]:
+                introduction = await introduction_chunks(
+                    conn,
+                    found_tool,
+                    can_see_restricted=is_admin,
+                    limit=FOUND_TOOL_INTRODUCTION_CHUNKS,
+                )
+                context_chunks = add_introduction(context_chunks, introduction)
 
         tool_ids = list({c.tool_id for c in context_chunks})
         tool_names = await _load_tool_names(conn, tool_ids)
@@ -747,10 +842,16 @@ async def answer_stream(
         try:
             guard = PersistedSpendGuard.from_settings(settings)
 
-            system_prompt = _load_prompt("answer_v1.md")
+            system_prompt = _load_prompt("answer_v2.md")
             persona_prompt = _load_prompt("persona_web_v1.md")
-            history = await _load_history(conn, conversation_uuid)
-            doc_user_msg = _build_doc_user_message(context_chunks, tool_names, message)
+            # Searched only together with the earlier questions: it needs them here too.
+            needs_earlier = bool(history) and message not in queries
+            doc_user_msg = _build_doc_user_message(
+                context_chunks,
+                tool_names,
+                message,
+                _earlier_questions(history) if needs_earlier else (),
+            )
 
             llm_messages: list[Message] = [
                 Message(role="system", content=f"{persona_prompt}\n\n{system_prompt}"),

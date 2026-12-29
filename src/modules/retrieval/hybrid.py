@@ -21,6 +21,7 @@ from src.modules.ingestion.onestop_yaml import INDEX_DOCUMENT_RE
 __all__ = [
     "ChunkMatch",
     "RetrievalParams",
+    "discussed_chunks",
     "hybrid_search",
     "introduction_chunks",
 ]
@@ -205,6 +206,40 @@ LIMIT :limit
 """
 
 
+# The chunks that the last two answers of a conversation cited, newest answer first.
+_DISCUSSED_SQL = """\
+WITH answers AS (
+  SELECT id, created_at
+  FROM onestop.messages
+  WHERE conversation_id = CAST(:conversation_id AS uuid) AND role = 'assistant'
+  ORDER BY created_at DESC
+  LIMIT 2
+),
+cited AS (
+  SELECT ci.chunk_id, max(a.created_at) AS at, min(ci.citation_index) AS label
+  FROM answers a
+  JOIN onestop.citations ci ON ci.message_id = a.id
+  GROUP BY ci.chunk_id
+)
+SELECT
+  c.id AS chunk_id, 0.0 AS rrf_score, c.tool_id, c.document_version_id, c.ordinal,
+  c.heading_path, c.text, c.token_count, c.doc_type, c.doc_date, c.authoritative,
+  c.restricted, d.id AS document_id, d.path, d.title, d.adr_status, d.url
+FROM cited
+JOIN onestop.chunks c ON c.id = cited.chunk_id
+JOIN onestop.document_versions dv ON dv.id = c.document_version_id
+JOIN onestop.documents d ON d.id = dv.document_id
+WHERE c.is_active
+  AND NOT d.is_deleted
+  AND (NOT c.restricted OR :can_see_restricted)
+  AND (CAST(:tool_id AS uuid) IS NULL OR c.tool_id = CAST(:tool_id AS uuid))
+ORDER BY
+  row_number() OVER (PARTITION BY c.tool_id ORDER BY cited.at DESC, cited.label),
+  cited.at DESC
+LIMIT :limit
+"""
+
+
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
@@ -271,6 +306,30 @@ async def introduction_chunks(
         {
             "tool_id": str(tool_id),
             "index_re": INDEX_DOCUMENT_RE,
+            "can_see_restricted": can_see_restricted,
+            "limit": limit,
+        },
+    )
+    return [_row_to_chunk_match(dict(row)) for row in result.mappings().fetchall()]
+
+
+async def discussed_chunks(
+    conn: AsyncConnection,
+    conversation_id: uuid.UUID,
+    *,
+    tool_id: uuid.UUID | None,
+    can_see_restricted: bool,
+    limit: int,
+) -> list[ChunkMatch]:
+    """Return what the last two answers cited, so a follow-up question can build on it.
+
+    Every tool that was cited gets a turn before one tool gets a second chunk.
+    """
+    result = await conn.execute(
+        sa.text(_DISCUSSED_SQL),
+        {
+            "conversation_id": str(conversation_id),
+            "tool_id": str(tool_id) if tool_id is not None else None,
             "can_see_restricted": can_see_restricted,
             "limit": limit,
         },

@@ -70,6 +70,15 @@ describe('AdminSyncPage', () => {
     expect(screen.getByText(/Ask the owner to add 1stop.md/)).toBeInTheDocument()
   })
 
+  it('names the tools that have no source yet', async () => {
+    vi.mocked(api.listTools).mockResolvedValue([
+      ...TOOLS,
+      { id: 't-9', name: 'Empty Tool', slug: 'empty', summary: null },
+    ])
+    renderPage()
+    expect(await screen.findByText(/Tools without a source: Empty Tool\./)).toBeInTheDocument()
+  })
+
   it('allows creating a new tool via the Add Tool form', async () => {
     const newTool: ToolRow = { id: 't-2', name: 'Audit Bot', slug: 'audit-bot', summary: null }
     vi.mocked(api.createTool).mockResolvedValue(newTool)

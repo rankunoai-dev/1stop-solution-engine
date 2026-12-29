@@ -38,7 +38,8 @@ CACHE_TTL_HOURS: int = 24
 
 # Raise this when answers saved by older code must not be used any more.
 # 2: a chosen tool now limits the search to that tool.
-_KEY_VERSION = 2
+# 3: the AI names every tool that fits.
+_KEY_VERSION = 3
 
 _WS = re.compile(r"\s+")
 

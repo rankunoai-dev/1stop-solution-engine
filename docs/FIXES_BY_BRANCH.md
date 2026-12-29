@@ -390,6 +390,9 @@ New database migration: `0005` adds the column `documents.url`. The links appear
 | A question was lost when its answer failed or the app was closed. | The question is saved first. The chat shows the answer, "answer in progress" or a Try again button. | `GET /conversations/{id}` has `answer_state` |
 | Opening a chat again and every new answer asked the database for things the browser already had. | Opened chats and the list stay in the browser until logout or until the page is closed. | Chat page |
 | The AI did not know what a tool is when no section explained it. | The owner writes `1stop.md`. It goes to the AI with every question about that tool. | [Template](INDEX_DOCUMENT_TEMPLATE.md) |
+| The chat offered tools without documents, which can give no answer. | Only tools with documents are offered. The Sources page names the tools that have no source. | `GET /tools` has `has_documents` |
+| "Which tool can help with ..." could leave out a tool, because only a technical section of it was found. | The AI also gets the start of the index document or README of up to three tools that were found. | Answers without a tool filter use a little more of the AI limit |
+| Follow-up questions such as "which is better" were searched word for word, so they found nothing useful. | They are searched together with the last two questions, and the AI also gets the sections that the last two answers used. | New prompt `answer_v2.md`; answers saved in the cache before are not used again |
 
 New database migration: `0006` adds the column `documents.source_hash` and removes the weekly rating summary. Ten minutes after the upgrade, every source is read once more by itself.
 
@@ -398,7 +401,7 @@ New database migration: `0006` adds the column `documents.source_hash` and remov
 | Four real Drive folders and one real file, with Word, PowerPoint, Excel and Markdown files | Synced |
 | Second sync of a Drive folder with nine files, nothing changed | No download; the first sync needed 10 requests |
 | Question asked and connection closed at once | The answer was saved |
-| Python tests without a database | 979 pass |
-| Python integration tests | 176 pass |
-| Web app tests | 77 pass |
+| Python tests without a database | 989 pass |
+| Python integration tests | 177 pass |
+| Web app tests | 78 pass |
 | Type checks, lint, layer rules and web build | Pass |

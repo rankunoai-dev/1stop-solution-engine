@@ -16,7 +16,9 @@ from src.modules.retrieval.ranking import (
     ScoredChunk,
     _recency,
     _score,
+    add_discussed,
     doc_cap,
+    merge_matches,
     rank_chunks,
 )
 
@@ -305,3 +307,28 @@ def test_a_chosen_tool_with_one_document_can_fill_the_result() -> None:
     assert doc_cap(one, _TOOL_A, 8) == 8
     assert doc_cap(many, _TOOL_A, 8) == 2
     assert doc_cap([], _TOOL_A, 8) == 2
+
+
+def test_merged_searches_keep_the_best_score() -> None:
+    chunk = uuid.uuid4()
+    low, high = _match(chunk_id=chunk, rrf_score=0.01), _match(chunk_id=chunk, rrf_score=0.03)
+    other = _match(rrf_score=0.02)
+    assert merge_matches([low, other], [high]) == [high, other]
+
+
+def test_discussed_chunks_replace_the_weakest_results_without_repeats() -> None:
+    found = [_match(rrf_score=0.09 - i / 100, document_id=uuid.uuid4()) for i in range(4)]
+    ranked = rank_chunks(found, RankingWeights(), top_k=4)
+    new = _match()
+    result = [c.chunk_id for c in add_discussed(ranked, [found[0], new], 4)]
+    assert result == [found[1].chunk_id, found[2].chunk_id, found[0].chunk_id, new.chunk_id]
+
+
+def test_discussed_chunks_do_not_push_out_the_only_chunk_of_another_tool() -> None:
+    tool_b = uuid.uuid4()
+    found = [_match(rrf_score=0.09 - i / 100, document_id=uuid.uuid4()) for i in range(3)]
+    only = _match(rrf_score=0.01, document_id=uuid.uuid4(), tool_id=tool_b)
+    ranked = rank_chunks([*found, only], RankingWeights(), top_k=4)
+    new = _match()
+    result = [c.chunk_id for c in add_discussed(ranked, [new], 4)]
+    assert result == [found[0].chunk_id, found[1].chunk_id, only.chunk_id, new.chunk_id]

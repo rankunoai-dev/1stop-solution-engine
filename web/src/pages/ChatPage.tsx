@@ -45,6 +45,8 @@ export function ChatPage() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [openSources, setOpenSources] = useState<Set<string>>(new Set())
   const bottomRef = useRef<HTMLDivElement>(null)
+  // A tool without documents gives no answers, so it is not offered.
+  const searchable = tools.filter((t) => t.has_documents || t.id === selectedToolId)
   const scope = { id: selectedToolId, name: scopeName(tools, selectedToolId) }
 
   useEffect(() => {
@@ -110,7 +112,7 @@ export function ChatPage() {
           >
             + New chat
           </button>
-          {tools.length > 0 && (
+          {searchable.length > 0 && (
             <>
               <label htmlFor="tool-select" className="chat-tool-bar__label">
                 Filter by tool:
@@ -123,7 +125,7 @@ export function ChatPage() {
                 onChange={(e) => setSelectedToolId(e.target.value || null)}
               >
                 <option value="">All tools</option>
-                {tools.map((t) => (
+                {searchable.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
                   </option>

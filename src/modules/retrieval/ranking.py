@@ -7,7 +7,7 @@ starting points, tuned with the evaluation harness in S-05 (R1.10).
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, fields
 from datetime import date
 
@@ -17,8 +17,10 @@ from src.modules.retrieval.hybrid import ChunkMatch
 __all__ = [
     "RankingWeights",
     "ScoredChunk",
+    "add_discussed",
     "add_introduction",
     "doc_cap",
+    "merge_matches",
     "rank_chunks",
 ]
 
@@ -184,6 +186,35 @@ def rank_chunks(
         doc_counts[m.document_id] += 1
         result.append(_scored(m, s))
 
+    return result
+
+
+def merge_matches(*searches: list[ChunkMatch]) -> list[ChunkMatch]:
+    """Join the results of several searches; a chunk found twice keeps its best score."""
+    best: dict[uuid.UUID, ChunkMatch] = {}
+    for match in (m for matches in searches for m in matches):
+        known = best.get(match.chunk_id)
+        if known is None or match.rrf_score > known.rrf_score:
+            best[match.chunk_id] = match
+    return list(best.values())
+
+
+def add_discussed(
+    ranked: list[ScoredChunk], discussed: list[ChunkMatch], top_k: int
+) -> list[ScoredChunk]:
+    """Return the best of *ranked* followed by the *discussed* chunks, *top_k* in all.
+
+    The weakest results make room, but the last chunk of a tool stays while another
+    tool has several, so a comparison still sees every tool that was found.
+    """
+    ids = {match.chunk_id for match in discussed}
+    result = [chunk for chunk in ranked if chunk.chunk_id not in ids]
+    result += [_scored(m, 0.0) for m in discussed]
+    while len(result) > top_k:
+        per_tool = Counter(chunk.tool_id for chunk in result)
+        removable = range(len(result) - len(discussed) - 1, -1, -1)
+        spare = (i for i in removable if per_tool[result[i].tool_id] > 1)
+        del result[next(spare, removable[0])]
     return result
 
 

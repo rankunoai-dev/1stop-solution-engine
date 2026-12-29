@@ -17,6 +17,8 @@ export interface ToolRow {
   name: string
   slug: string
   summary: string | null
+  /** False when the chat has nothing to search for this tool; left out for a new tool. */
+  has_documents?: boolean
 }
 
 // Admin — sources and syncs

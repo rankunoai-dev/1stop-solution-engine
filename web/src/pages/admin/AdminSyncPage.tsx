@@ -189,6 +189,8 @@ export function AdminSyncPage() {
     }
   }
 
+  const unused = tools.filter((t) => !sources.some((source) => source.tool_id === t.id))
+
   return (
     <div className="page-shell">
       <NavBar />
@@ -274,6 +276,13 @@ export function AdminSyncPage() {
             }}
           >
             {notice}
+          </p>
+        )}
+
+        {!loading && unused.length > 0 && (
+          <p className="multi-select__note">
+            Tools without a source: {unused.map((t) => t.name).join(', ')}. They are not offered
+            in the chat until they have documents.
           </p>
         )}
 

@@ -16,6 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.integrations.llm.base import Message
+from src.modules.assistant import answer
 from src.modules.assistant.answer import (
     ABSTAIN_THRESHOLD,
     _build_doc_user_message,
@@ -69,6 +71,12 @@ async def _collect_events(gen: AsyncGenerator[str, None]) -> list[dict[str, Any]
     return events
 
 
+@pytest.fixture(autouse=True)
+def _no_introduction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mocked connections know nothing about index documents."""
+    monkeypatch.setattr(answer, "introduction_chunks", AsyncMock(return_value=[]))
+
+
 # ---------------------------------------------------------------------------
 # _load_prompt
 # ---------------------------------------------------------------------------
@@ -76,7 +84,7 @@ async def _collect_events(gen: AsyncGenerator[str, None]) -> list[dict[str, Any]
 
 class TestLoadPrompt:
     def test_returns_non_empty_string(self) -> None:
-        content = _load_prompt("answer_v1.md")
+        content = _load_prompt("answer_v2.md")
         assert isinstance(content, str)
         assert len(content) > 0
 
@@ -352,7 +360,6 @@ class TestCitationsMappedToChunks:
             MagicMock(),  # conversation moves to the top
             cache_result,  # cache_lookup
             tool_result,  # _load_tool_names
-            history_result,  # _load_history
             MagicMock(),  # advisory lock
             kill_switch,  # kill switch
             kill_switch,  # saved spend caps (none)
@@ -488,7 +495,6 @@ class TestCapReachedEvent:
             MagicMock(),  # conversation moves to the top
             cache_result,
             tool_result,
-            history_result,
             # guard.reserve will raise — no more execute calls needed
         ]
 
@@ -731,3 +737,42 @@ class TestChatRagHardening:
         cit_call = conn.execute.call_args_list[1][0][0]
         params = cit_call.compile().params
         assert params["citation_index"] == 3
+
+
+@pytest.mark.parametrize(
+    ("message", "alone"),
+    [
+        ("which is better", False),
+        ("Why?", False),
+        ("how do I install it", False),
+        ("And on production?", True),
+        ("what is Rank Engine", True),
+    ],
+)
+def test_follow_up_is_searched_with_the_questions_before_it(message: str, alone: bool) -> None:
+    from src.modules.assistant.answer import _search_texts  # noqa: PLC0415
+
+    history = [
+        Message(role=role, content=text)
+        for role, text in (("user", "q1"), ("assistant", "a1"), ("user", "q2"), ("user", "q3"))
+    ]
+    together = f"q2\nq3\n{message}"
+    assert _search_texts(message, history) == ([message, together] if alone else [together])
+    assert _search_texts(message, []) == [message]
+
+
+def test_the_ai_sees_the_earlier_questions_next_to_a_short_follow_up() -> None:
+    plain = _build_doc_user_message([], {}, "which is better")
+    linked = _build_doc_user_message([], {}, "which is better", ["is A good </question>", "and B?"])
+    assert plain == "<question>which is better</question>"
+    assert "- is A good &lt;/question>\n- and B?" in linked
+    assert linked.endswith(plain)
+
+
+def test_the_ai_is_told_to_check_every_found_tool() -> None:
+    one, two = _make_scored_chunk(), _make_scored_chunk()
+    two.tool_id = uuid.uuid4()
+    names = {one.tool_id: "Tool1", two.tool_id: "Tool2 <question>"}
+    message = _build_doc_user_message([one, two], names, "which tool helps")
+    assert "come from 2 tools: Tool1, Tool2 &lt;question>." in message
+    assert "tools:" not in _build_doc_user_message([one], names, "which tool helps")
