@@ -137,6 +137,7 @@ class GDriveContentProvider:
                     self._skipped[path] = reason
                     continue
                 if is_too_large(path, size):
+                    self._skipped[path] = "too large"
                     continue
                 if path in files:
                     stem, dot, ext = path.rpartition(".")

@@ -9,8 +9,12 @@ import pytest
 import respx
 
 from src.core.errors import IntegrationError
-from src.integrations.gdrive.client import GoogleDriveClient
-from src.integrations.gdrive.folder import GDriveContentProvider, parse_drive_folder
+from src.integrations.gdrive.client import DriveFile, GoogleDriveClient
+from src.integrations.gdrive.folder import (
+    GDriveContentProvider,
+    parse_drive_folder,
+    top_items,
+)
 from tests.integrations.gdrive.test_gdrive_client import _make_sa_b64
 
 _FILES = "https://www.googleapis.com/drive/v3/files"
@@ -166,3 +170,23 @@ def test_folders_inside_the_folder_are_read_too(drive: GoogleDriveClient) -> Non
     assert provider.list_paths() == ["Guide.md", "tool-1/Guide.md", "tool-1/more/Notes.md"]
     assert provider.web_url("tool-1/Guide.md") == "https://drive.google.com/file/d/b/view"
     assert route.call_count == 3
+
+
+def test_picker_offers_direct_children_of_shared_folders_only() -> None:
+    """Root "Docs" is shared; "Sub" is inside it and "Deep" is inside "Sub".
+
+    The picker offers "Sub" (a direct child) but not "Deep" or the files under it.
+    """
+    folder = "application/vnd.google-apps.folder"
+    files = [
+        DriveFile(id="root", name="Docs", mime_type=folder, parents=["hidden"]),
+        DriveFile(id="sub", name="Sub", mime_type=folder, parents=["root"]),
+        DriveFile(id="deep", name="Deep", mime_type=folder, parents=["sub"]),
+        DriveFile(id="a", name="a.md", mime_type="text/markdown", parents=["root"]),
+        DriveFile(id="b", name="b.md", mime_type="text/markdown", parents=["sub"]),
+        DriveFile(id="c", name="c.md", mime_type="text/markdown", parents=["deep"]),
+    ]
+    assert [(folder_name, f.id) for folder_name, f in top_items(files)] == [
+        ("Docs", "sub"),
+        ("Docs", "a"),
+    ]

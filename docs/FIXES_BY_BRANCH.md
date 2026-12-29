@@ -366,7 +366,7 @@ This branch starts from the combined branch and adds the best parts of the versi
 
 New Python packages: `openpyxl` and `cryptography`.
 
-New database migration: `0005` adds the column `documents.url`. The links appear after the next sync of each source, which reads every file once more but does not embed unchanged ones again.
+New database migration: `0005` adds the column `documents.url`. The links appear after the next sync of each source. That first sync reads and re-embeds every file once (local model, no LLM cost) and drops the cached answers built from those files. Later syncs embed only changed files.
 
 | Check | Result |
 | --- | --- |
@@ -394,7 +394,7 @@ New database migration: `0005` adds the column `documents.url`. The links appear
 | "Which tool can help with ..." could leave out a tool, because only a technical section of it was found. | The AI also gets the start of the index document or README of up to three tools that were found. | Answers without a tool filter use a little more of the AI limit |
 | Follow-up questions such as "which is better" were searched word for word, so they found nothing useful. | They are searched together with the last two questions, and the AI also gets the sections that the last two answers used. | New prompt `answer_v2.md`; answers saved in the cache before are not used again |
 
-New database migration: `0006` adds the column `documents.source_hash` and removes the weekly rating summary. Ten minutes after the upgrade, every source is read once more by itself.
+New database migration: `0006` adds the column `documents.source_hash` and removes the weekly rating summary. Ten minutes after the upgrade, every source is read once more by itself. Stop any old worker before the upgrade: the ten-minute delay does not stop it from claiming these jobs. The upgrade must finish before the new app starts.
 
 | Check | Result |
 | --- | --- |

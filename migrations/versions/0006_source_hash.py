@@ -34,7 +34,8 @@ def upgrade() -> None:
         "WHERE kind IN ('github_repo', 'drive_file')"
     )
     # Read every source once more, and index the published tool cards and FAQs again.
-    # Ten minutes later, so a server that still runs the old version does not do it.
+    # The jobs wait ten minutes so the upgrade can finish first.  That delay does NOT
+    # stop an old worker from claiming them: stop old workers before running this.
     op.execute(
         """
         INSERT INTO onestop.jobs (kind, payload, idempotency_key, run_after)

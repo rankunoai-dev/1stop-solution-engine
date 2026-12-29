@@ -17,6 +17,7 @@ import asyncio
 import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
 import sqlalchemy as sa
@@ -26,6 +27,8 @@ from src.modules.platform import jobs
 from src.modules.platform.tables import t_sources, t_tools
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from src.modules.ingestion.pipeline import ContentProvider, SecretScanner
     from src.modules.platform.settings import OneStopSettings
 
@@ -196,9 +199,36 @@ def _prefetch_provider(
     return _PrefetchedProvider(provider, provider.current_revision(), indexable, files)
 
 
+@asynccontextmanager
+async def _one_sync_at_a_time(source_id: uuid.UUID) -> AsyncGenerator[None]:
+    """Hold a Postgres advisory lock for *source_id* for as long as its sync runs.
+
+    Two sync jobs for one source (a weekly run and a migration-queued run, say) would
+    otherwise both read the same snapshot and both write chunks, leaving duplicates.
+    The second job waits here, then reads the revision the first one stored and
+    usually finds nothing to do.  The lock is a session lock, so it is released
+    explicitly, and also when the connection closes if the process dies.
+    """
+    from src.modules.platform.db import get_engine  # noqa: PLC0415
+
+    key = f"sync-run:{source_id}"
+    async with get_engine().connect() as conn:
+        await conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), {"k": key})
+        try:
+            yield
+        finally:
+            await conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:k))"), {"k": key})
+
+
 async def _handle_sync_source(job: jobs.ClaimedJob) -> None:
-    """Job handler: load source, pick provider, run pipeline."""
+    """Job handler: take the source's lock, then load it and sync it."""
     source_id = uuid.UUID(job.payload["source_id"])
+    async with _one_sync_at_a_time(source_id):
+        await _sync_source_now(job, source_id)
+
+
+async def _sync_source_now(job: jobs.ClaimedJob, source_id: uuid.UUID) -> None:
+    """Load source, pick provider, run pipeline.  Call only while holding the lock."""
     from src.modules.platform.db import transaction  # noqa: PLC0415
 
     async with transaction() as conn:

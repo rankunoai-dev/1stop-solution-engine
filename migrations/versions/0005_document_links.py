@@ -4,7 +4,9 @@ Tables changed:
   documents — adds url text (nullable; tool cards and FAQs have none)
 
 The stored revision of every synced source is cleared, so the next sync reads it
-again and fills in the addresses.  Unchanged documents are not embedded again.
+again and fills in the addresses.  That first sync has no stored file hashes yet, so
+it embeds every file once more (local model, no LLM cost) and drops the cached
+answers built from them.  Later syncs embed only the files that changed.
 
 Revision ID: 0005
 Revises: 0004
