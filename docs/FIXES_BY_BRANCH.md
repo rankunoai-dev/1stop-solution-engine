@@ -377,3 +377,28 @@ New database migration: `0005` adds the column `documents.url`. The links appear
 | Python integration tests | 173 pass |
 | Web app tests | 69 pass |
 | Type checks, lint, layer rules and web build | Pass |
+
+### Changes after the review of 28 December 2026
+
+| Problem | Fix | Also affects |
+| --- | --- | --- |
+| After every new commit or Drive change, all files were downloaded again. | GitHub and Drive give a hash or change time for each file. Only new and changed files are downloaded. | Column `documents.source_hash` |
+| Only Markdown files, and Google Docs in Drive, could be read. | Word, PowerPoint, Excel, PDF, text files, Google Sheets and Slides are turned into Markdown first. Files over 20 MB are skipped. | New packages `python-docx`, `python-pptx`, `pypdf` |
+| Sources had to be added one by one, by address. | Two lists show all Drive folders and files and all repositories. Several can be ticked. The first sync starts by itself. | Sources page |
+| A stored section did not say which tool or document it came from. | Every section starts with a header line. | All sections are embedded once more |
+| Ratings changed the search order after very few votes. | The rating is removed. The old table stays. | Chat page, weekly summary |
+| A question was lost when its answer failed or the app was closed. | The question is saved first. The chat shows the answer, "answer in progress" or a Try again button. | `GET /conversations/{id}` has `answer_state` |
+| Opening a chat again and every new answer asked the database for things the browser already had. | Opened chats and the list stay in the browser until logout or until the page is closed. | Chat page |
+| The AI did not know what a tool is when no section explained it. | The owner writes `1stop.md`. It goes to the AI with every question about that tool. | [Template](INDEX_DOCUMENT_TEMPLATE.md) |
+
+New database migration: `0006` adds the column `documents.source_hash` and removes the weekly rating summary. Ten minutes after the upgrade, every source is read once more by itself.
+
+| Check | Result |
+| --- | --- |
+| Four real Drive folders and one real file, with Word, PowerPoint, Excel and Markdown files | Synced |
+| Second sync of a Drive folder with nine files, nothing changed | No download; the first sync needed 10 requests |
+| Question asked and connection closed at once | The answer was saved |
+| Python tests without a database | 978 pass |
+| Python integration tests | 176 pass |
+| Web app tests | 77 pass |
+| Type checks, lint, layer rules and web build | Pass |

@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | **Prepared by** | Aadish Sonawane |
-| **Date** | 28 December 2026 |
+| **Date** | 29 December 2026 |
 | **Applies to** | `aadish/r1-integration` |
 
 This document lists what is not built, not connected, not good enough yet, or not tested. The finished work is in [FIXES_BY_BRANCH.md](FIXES_BY_BRANCH.md).
@@ -20,25 +20,26 @@ This document lists what is not built, not connected, not good enough yet, or no
 
 ### 2.1 Google Drive
 
-**What works.** The app downloads an Excel file or a Google Sheet from a Drive folder, creates and updates tools and their GitHub sources, and starts a sync for new repositories. It runs once a week or from the Sources page, and skips a file that has not changed. A CSV file can also be uploaded on the Sources page. The Google Docs and Markdown files in a Drive folder can be synced into the search as well.
+**What works.** The app downloads an Excel file or a Google Sheet from a Drive folder, creates and updates tools and their GitHub sources, and starts a sync for new repositories. It runs once a week or from the Sources page, and skips a file that has not changed. A CSV file can also be uploaded on the Sources page. Folders and files in Drive can be synced into the search as well: Markdown, text, Word, PowerPoint, Excel, PDF, and Google Docs, Sheets and Slides.
 
 **What is missing**
-- **A test with a real Google Doc.** A real folder with one Markdown file was synced and searched. The export of a Google Doc was only tested with a stand-in.
+- **A test with a real Google Doc, Google Sheet, PDF and text file.** Real Word, PowerPoint, Excel and Markdown files were synced and searched. The other types were only tested with stand-ins.
 - **A test with the real sheet.** It was only tested with a stand-in for Google Drive. It needs a Google service account with the sheet shared to it, and the settings `GDRIVE_SERVICE_ACCOUNT_JSON_B64`, `GDRIVE_REGISTRY_FOLDER_ID` and `GDRIVE_REGISTRY_FILE_NAME`.
 - **Column names.** Common names are understood. The names in the real sheet still have to be checked.
 - **Tools removed from the sheet.** They stay in the app.
-- **Other documents in Drive.** Subfolders, PDFs, Word files, slides and sheets are not indexed. Markdown files over 1 MiB are skipped.
+- **Scanned PDFs.** They hold pictures instead of text, so nothing can be read from them.
+- **Subfolders.** A folder gives only the files directly inside it. Subfolders must be ticked too.
 
 ### 2.2 GitHub
 
-**What works.** A public repository was synced for real without a token, and a private one with a token. If the token cannot see a repository, the sync fails with "not found" and the stored documents stay. New, changed and deleted files are recognised.
+**What works.** A public repository was synced for real without a token, and a private one with a token. If the token cannot see a repository, the sync fails with "not found" and the stored documents stay. New, changed and deleted files are recognised, and only the new and changed ones are downloaded.
 
 **What is missing**
 - **Changing or removing a source.** The Sources page can add and sync repositories, but not edit or remove them.
-- **Updates.** Syncs run once a week or on request. A push to GitHub does not start one.
-- **Request limit.** Without a token, GitHub allows 60 requests an hour, about one per file.
-- **Large repositories.** Files over 1 MB are skipped. After 20 MB in total, counting images too, the remaining files are left out with only a log message. If those files were indexed before, they are treated as deleted.
-- **Renamed files.** They count as a deleted file plus a new one, so their ratings start again.
+- **Updates.** Syncs run once a week or on request. A push to GitHub does not start one. A job that checks every few hours can be added.
+- **Request limit.** Without a token, GitHub allows 60 requests an hour. A sync needs about one per changed file.
+- **Large files.** Files over 20 MB are skipped, and the Sources page says so.
+- **Renamed files.** They count as a deleted file plus a new one.
 
 ## 3. Other parts that are not built or not connected
 
@@ -51,7 +52,6 @@ This document lists what is not built, not connected, not good enough yet, or no
 | Email when a file is put in quarantine | Not built. Admins must open the Quarantine page. |
 | Accepting a false alarm in quarantine | "Resolve" only closes the entry. The file stays out, and is flagged again at the next sync, until the text itself changes. |
 | Form to change spending caps | API only |
-| Page to read user feedback | API only |
 | Error reports to Sentry | `SENTRY_DSN` can be set, but no code uses it. |
 | Weekly database backup | Planned in `ARCHITECTURE.md`, but not built. |
 | Permanent deletion of documents | Deleted documents are hidden from search, but their text stays in the database. |
@@ -71,7 +71,6 @@ A test of the running app covered 42 questions and actions on two small public r
 | **The relevance limit is probably too low (0.35).** | Unrelated questions scored up to 0.54, a relevant one 0.79. | Set it with a larger set of real questions. |
 | **Bullet points are shown as `*`.** | Answers with lists | Support lists in the chat page. |
 | **Cut-off or blocked answers have no notice.** | The model stops at its length limit or refuses. | Show a short message. |
-| **Reloading during an answer loses it.** | The question is not saved, and an empty chat stays in the history. | Save the question first. |
 | **A failed AI call is recorded as free.** | The provider may still charge for part of it. | Keep the estimated cost. |
 
 ## 5. Not tested yet
@@ -80,7 +79,7 @@ A test of the running app covered 42 questions and actions on two small public r
 | --- | --- |
 | Email from RankUno's own address | A login code and a spending alert were sent through a personal Gmail account. |
 | Answers from Anthropic | The request reached the service, but the account had no credit. Anthropic gives that error for faulty requests too, so it proves only that the key and address work. The request format matches Anthropic's documentation. |
-| Tool list and Google Docs from the real Google Drive | A stand-in for Google Drive. The sign-in and a Markdown file worked with the real one. |
+| Tool list, Google Docs and Google Sheets from the real Google Drive | A stand-in for Google Drive. Folders with Word, PowerPoint, Excel and Markdown files worked with the real one. |
 | The new CI file on GitHub | The same checks, run on a laptop. The branch has not been pushed. |
 | Railway, and the Supabase connection pooler | Docker on a laptop, with its own Postgres |
 | Load with a real AI model or on the real server | 100 users at once on a laptop, with a stand-in AI model |
@@ -96,4 +95,5 @@ A test of the running app covered 42 questions and actions on two small public r
 - **One question at a time at the spending check.** Questions pass it one after another, so that the cap holds. The check is short, but it adds to the waiting time when many people ask at once.
 - **Groq's free plan.** It allows 8,000 tokens a minute for `openai/gpt-oss-120b`, about three questions for the whole team. After that, the chat asks the user to wait. Regular use needs a paid Groq plan or another provider.
 - **Jobs run one at a time.** Several repository syncs wait for each other. Emails have their own queue.
+- **"Answer in progress" needs one server.** Only the server that writes an answer knows about it. With several servers, another one would show Try again instead until the answer is saved.
 - **After a crash,** an interrupted job starts again after up to 15 minutes. After a normal restart it starts again at once.
