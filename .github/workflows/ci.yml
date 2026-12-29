@@ -115,6 +115,7 @@ jobs:
       - name: Eval gate
         run: pytest tests/eval/ -m integration -v
         env:
+          DATABASE_URL: postgresql+psycopg://onestop:onestop_dev@localhost:5432/onestop_test
           TEST_DATABASE_URL: postgresql+psycopg://onestop:onestop_dev@localhost:5432/onestop_test
 
       - name: Database tests

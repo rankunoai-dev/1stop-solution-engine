@@ -158,7 +158,14 @@ def apply_migrations(test_db_url: str) -> Iterator[None]:
     cfg.set_main_option("sqlalchemy.url", test_db_url)
     command.upgrade(cfg, "head")
     yield
-    command.downgrade(cfg, "base")
+    # Drop the schema directly: the 0001 downgrade drops onestop.alembic_version
+    # before Alembic tries to delete its own row, so a downgrade-to-base fails.
+    from sqlalchemy import create_engine, text  # noqa: PLC0415
+
+    engine = create_engine(test_db_url)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA IF EXISTS onestop CASCADE"))
+    engine.dispose()
 
 
 @pytest.fixture(scope="session")
