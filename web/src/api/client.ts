@@ -12,6 +12,8 @@ import type {
   ConversationSummary,
   ConversationDetail,
   SourceStatus,
+  RepoItem,
+  DriveItem,
   SyncEnqueuedResponse,
   ImportToolsResponse,
 } from './types'
@@ -126,6 +128,17 @@ export const api = {
     }),
   createSource: (data: { tool_id: string } & ({ repo: string; branch: string } | { drive_folder: string })) =>
     apiFetch<SourceStatus>('/admin/sources', { method: 'POST', body: JSON.stringify(data) }),
+  githubRepos: () => apiFetch<RepoItem[]>('/admin/github/repos'),
+  driveItems: () => apiFetch<DriveItem[]>('/admin/drive/items'),
+  createSources: (data: {
+    tool_id: string
+    repos: { name: string; branch: string }[]
+    drive: { id: string; name: string; kind: 'folder' | 'file' }[]
+  }) =>
+    apiFetch<{ added: number; already_added: number }>('/admin/sources/bulk', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   syncAll: () => apiFetch<SyncEnqueuedResponse>('/admin/sync', { method: 'POST', body: '{}' }),
   syncSource: (id: string) =>
     apiFetch<SyncEnqueuedResponse>(`/admin/sync/${id}`, { method: 'POST', body: '{}' }),

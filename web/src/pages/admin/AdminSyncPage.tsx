@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { NavBar } from '../../components/NavBar'
 import { AdminNav } from '../../components/AdminNav'
+import { SourcePicker } from '../../components/SourcePicker'
 import { api } from '../../api/client'
 import type { SourceStatus, ToolRow } from '../../api/types'
 
@@ -15,6 +16,7 @@ function fmtLocator(src: SourceStatus): string {
   if (repo !== null) {
     return branch ? `${repo} (${branch})` : repo
   }
+  if (typeof src.locator.name === 'string') return src.locator.name
   const entries = Object.entries(src.locator)
   return entries.length > 0 ? entries.map(([k, v]) => `${k}: ${String(v)}`).join(', ') : '—'
 }
@@ -117,7 +119,7 @@ export function AdminSyncPage() {
       setDriveFolder('')
       setBranch('main')
       setShowAddSource(false)
-      setNotice(`Source "${fmtLocator(created)}" added.`)
+      setNotice(`Source "${fmtLocator(created)}" added. The first sync has started.`)
     } catch (err) {
       setSourceError(err instanceof Error ? err.message : 'Failed to add source')
     } finally {
@@ -338,8 +340,7 @@ export function AdminSyncPage() {
         )}
 
         {showAddSource && (
-          <form
-            onSubmit={(e) => { void handleCreateSource(e) }}
+          <div
             style={{
               marginBottom: 'var(--space-4)',
               padding: 'var(--space-4)',
@@ -350,7 +351,7 @@ export function AdminSyncPage() {
               gap: 'var(--space-3)',
             }}
           >
-            <h3 style={{ fontSize: '0.9375rem', fontWeight: 600 }}>Add Source</h3>
+            <h3 style={{ fontSize: '0.9375rem', fontWeight: 600 }}>Add Sources</h3>
             {tools.length === 0 ? (
               <p style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)' }}>
                 Create a tool first before adding a source.
@@ -373,6 +374,18 @@ export function AdminSyncPage() {
                     ))}
                   </select>
                 </div>
+                <SourcePicker
+                  key={selectedToolId}
+                  toolId={selectedToolId}
+                  sources={sources}
+                  onAdded={(text) => {
+                    setNotice(text)
+                    void load()
+                  }}
+                />
+                <details>
+                <summary className="form-label">Not in the lists? Add one by its address</summary>
+                <form className="address-form" onSubmit={(e) => { void handleCreateSource(e) }}>
                 <div className="form-group">
                   <label htmlFor="source-place" className="form-label">Documents are in</label>
                   <select
@@ -397,8 +410,7 @@ export function AdminSyncPage() {
                       onChange={(e) => setDriveFolder(e.target.value)}
                     />
                     <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-muted)' }}>
-                      Share the folder with the app’s Google service account first. Google Docs and
-                      Markdown files are read, subfolders are not.
+                      Share the folder with the app’s Google service account first.
                     </p>
                   </div>
                 ) : (
@@ -432,9 +444,11 @@ export function AdminSyncPage() {
                     {creatingSource ? 'Adding…' : 'Add Source'}
                   </button>
                 </div>
+                </form>
+                </details>
               </>
             )}
-          </form>
+          </div>
         )}
 
         {loading && <p style={{ color: 'var(--color-text-muted)' }}>Loading…</p>}
@@ -463,8 +477,18 @@ export function AdminSyncPage() {
                     <td>
                       <span className={`badge badge--${src.status}`}>{src.status}</span>
                       {src.status_detail && (
-                        <div style={{ fontSize: '0.75rem', color: 'var(--color-error)' }}>
+                        <div
+                          style={{
+                            fontSize: '0.75rem',
+                            color: src.status === 'active' ? 'var(--color-text-muted)' : 'var(--color-error)',
+                          }}
+                        >
                           {src.status_detail}
+                        </div>
+                      )}
+                      {src.tool_id !== null && src.last_synced_at !== null && !src.has_index_document && (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                          No index document. Ask the owner to add 1stop.md.
                         </div>
                       )}
                     </td>

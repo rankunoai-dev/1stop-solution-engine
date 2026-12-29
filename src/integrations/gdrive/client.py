@@ -59,6 +59,11 @@ class DriveFile(StrictModel):
     size: int | None = None
     parents: list[str] = Field(default_factory=list)
 
+    @property
+    def parent_id(self) -> str | None:
+        """Id of the folder that holds the file, if the app can see it."""
+        return self.parents[0] if self.parents else None
+
 
 def _b64url(data: bytes) -> str:
     """Return unpadded URL-safe base64 encoding for JWT segments."""
@@ -101,7 +106,7 @@ def _file_from_api(item: dict[str, Any]) -> DriveFile:
     """Map a Drive API file resource dictionary into :class:`DriveFile`."""
     return DriveFile(
         id=str(item["id"]),
-        name=str(item.get("name") or ""),
+        name=str(item.get("name") or "Untitled"),
         mime_type=str(item.get("mimeType") or ""),
         modified_time=item.get("modifiedTime"),
         md5_checksum=item.get("md5Checksum"),

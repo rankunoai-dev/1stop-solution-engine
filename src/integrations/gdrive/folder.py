@@ -23,6 +23,7 @@ from src.integrations.gdrive.client import (
 __all__ = [
     "GOOGLE_FOLDER_MIME",
     "GDriveContentProvider",
+    "drive_paths",
     "is_readable",
     "parse_drive_folder",
 ]
@@ -61,6 +62,25 @@ def parse_drive_folder(value: str) -> str | None:
     """Return the folder id from a Drive folder address or a bare id, else ``None``."""
     match = _FOLDER_RE.match(value.strip())
     return match.group("id") if match else None
+
+
+def drive_paths(files: list[DriveFile]) -> dict[str, str]:
+    """Return ``{file id: folder names above it, "A / B"}`` for a list of files.
+
+    A folder that is not shared with the app is not in the list and is left out.
+    """
+    by_id = {file.id: file for file in files}
+    paths = {}
+    for file in files:
+        names: list[str] = []
+        seen = {file.id}
+        parent = by_id.get(file.parent_id or "")
+        while parent is not None and parent.id not in seen:
+            seen.add(parent.id)
+            names.insert(0, parent.name)
+            parent = by_id.get(parent.parent_id or "")
+        paths[file.id] = " / ".join(names)
+    return paths
 
 
 def is_readable(file: DriveFile) -> bool:

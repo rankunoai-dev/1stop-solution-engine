@@ -30,6 +30,20 @@ export interface SourceStatus {
   status_detail: string | null
   last_revision: string | null
   last_synced_at: string | null
+  has_index_document: boolean
+}
+export interface RepoItem {
+  name: string
+  branch: string
+  private: boolean
+}
+export interface DriveItem {
+  id: string
+  name: string
+  kind: 'folder' | 'file'
+  folder: string
+  parent_id: string | null
+  readable: boolean
 }
 export interface SyncEnqueuedResponse {
   enqueued: number

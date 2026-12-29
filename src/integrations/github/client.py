@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import logging
 import threading
+from dataclasses import dataclass
 from typing import Final
 from urllib.parse import quote
 
@@ -35,13 +36,14 @@ from src.core.rate_limiter import RateLimiterRegistry
 from src.core.retry import with_retries
 from src.integrations.documents.convert import is_too_large, skip_reason, to_markdown
 
-__all__ = ["RATE_LIMIT_KEY", "GitHubContentProvider"]
+__all__ = ["RATE_LIMIT_KEY", "GitHubContentProvider", "Repository", "list_repositories"]
 
 _logger = logging.getLogger(__name__)
 
 RATE_LIMIT_KEY: Final = "github.api"
 
 _CONTENTS_API_LIMIT: Final = 1_048_576  # GitHub sends no text above 1 MiB here
+_PAGE_SIZE: Final = 100  # the most GitHub gives in one answer
 _DOWNLOAD_LIMIT: Final = 104_857_600  # 100 MiB of documents in one sync
 
 # Top-level directory names that are never traversed.
@@ -71,6 +73,15 @@ def _should_exclude(path: str) -> bool:
     if name.endswith((".pem", ".key", ".p12", ".pfx", ".crt", ".cer")):
         return True
     return ("credential" in name or "service-account" in name) and name.endswith(".json")
+
+
+@dataclass(frozen=True)
+class Repository:
+    """A repository that the token can read."""
+
+    name: str
+    branch: str
+    private: bool
 
 
 class GitHubContentProvider:
@@ -258,3 +269,22 @@ class GitHubContentProvider:
                 tree[path] = (size, item.get("sha"))
         self._tree = tree
         return tree
+
+
+def list_repositories(token: str) -> list[Repository]:
+    """Return every repository that *token* can read, sorted by name."""
+    client = GitHubContentProvider(token=token, repo="")
+    repos: list[Repository] = []
+    page = 1
+    while True:
+        r = client._request("/user/repos", per_page=str(_PAGE_SIZE), page=str(page))
+        if r.status_code != 200:
+            raise IntegrationError("github", f"HTTP {r.status_code} listing the repositories")
+        items = r.json()
+        repos += [
+            Repository(name=i["full_name"], branch=i["default_branch"], private=i["private"])
+            for i in items
+        ]
+        if len(items) < _PAGE_SIZE:
+            return sorted(repos, key=lambda repo: repo.name.lower())
+        page += 1

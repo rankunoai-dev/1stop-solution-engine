@@ -21,6 +21,8 @@ vi.mock('../src/api/client', () => ({
     syncAll: vi.fn(),
     syncSource: vi.fn(),
     importTools: vi.fn(),
+    driveItems: vi.fn(),
+    githubRepos: vi.fn(),
   },
 }))
 
@@ -39,6 +41,7 @@ const SOURCES: SourceStatus[] = [
     status_detail: null,
     last_revision: 'abcdef123456',
     last_synced_at: '2026-12-24T10:00:00Z',
+    has_index_document: false,
   },
 ]
 
@@ -55,6 +58,8 @@ describe('AdminSyncPage', () => {
     vi.clearAllMocks()
     vi.mocked(api.adminSources).mockResolvedValue(SOURCES)
     vi.mocked(api.listTools).mockResolvedValue(TOOLS)
+    vi.mocked(api.driveItems).mockResolvedValue([])
+    vi.mocked(api.githubRepos).mockResolvedValue([])
   })
 
   it('renders sources table with locator and last revision', async () => {
@@ -62,6 +67,7 @@ describe('AdminSyncPage', () => {
     expect(await screen.findByText('acme/rank-engine (main)')).toBeInTheDocument()
     expect(screen.getByText('Rank Engine')).toBeInTheDocument()
     expect(screen.getByText('abcdef12')).toBeInTheDocument()
+    expect(screen.getByText(/Ask the owner to add 1stop.md/)).toBeInTheDocument()
   })
 
   it('allows creating a new tool via the Add Tool form', async () => {
@@ -96,6 +102,7 @@ describe('AdminSyncPage', () => {
       status_detail: null,
       last_revision: null,
       last_synced_at: null,
+      has_index_document: false,
     }
     vi.mocked(api.createSource).mockResolvedValue(newSource)
     vi.mocked(api.syncSource).mockResolvedValue({ enqueued: 1, job_ids: ['j-1'] })

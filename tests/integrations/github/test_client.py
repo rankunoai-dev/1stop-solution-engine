@@ -20,6 +20,8 @@ from src.core.errors import IntegrationError
 from src.integrations.github.client import (
     _REGISTRY,
     GitHubContentProvider,
+    Repository,
+    list_repositories,
 )
 
 __all__ = []
@@ -396,3 +398,20 @@ def test_web_url_points_to_the_file_on_the_branch() -> None:
         provider.web_url("docs/My guide#1.md")
         == "https://github.com/acme/bot/blob/release/1/docs/My%20guide%231.md"
     )
+
+
+def test_all_pages_of_repositories_are_listed() -> None:
+    def page(request: httpx.Request) -> httpx.Response:
+        count = 100 if request.url.params["page"] == "1" else 1
+        names = [f"acme/r{request.url.params['page']}-{i:03}" for i in range(count)]
+        items = [{"full_name": n, "default_branch": "main", "private": True} for n in names]
+        return httpx.Response(200, json=items)
+
+    with respx.mock:
+        respx.get(f"{BASE}/user/repos").mock(side_effect=page)
+        repos = list_repositories("t")
+        assert len(repos) == 101
+        assert repos[-1] == Repository(name="acme/r2-000", branch="main", private=True)
+        respx.get(f"{BASE}/user/repos").respond(403)
+        with pytest.raises(IntegrationError):
+            list_repositories("t")
