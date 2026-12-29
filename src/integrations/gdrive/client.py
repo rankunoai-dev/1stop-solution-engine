@@ -40,6 +40,7 @@ _DRIVE_SCOPE: Final = "https://www.googleapis.com/auth/drive.readonly"
 _DRIVE_BASE_URL: Final = "https://www.googleapis.com/drive/v3"
 _DEFAULT_TOKEN_URI: Final = "https://oauth2.googleapis.com/token"  # noqa: S105
 _RPM_LIMIT: Final = 60
+_FILE_FIELDS: Final = "id,name,mimeType,modifiedTime,md5Checksum,size,parents"
 
 GOOGLE_SHEETS_MIME: Final = "application/vnd.google-apps.spreadsheet"
 XLSX_MIME: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -309,6 +310,18 @@ class GoogleDriveClient:
             return None
         return _file_from_api(files[0])
 
+    def get_file(self, file_id: str) -> DriveFile:
+        """Return the details of one file."""
+        resp = self._request(
+            f"{_DRIVE_BASE_URL}/files/{file_id}",
+            params={"fields": _FILE_FIELDS, "supportsAllDrives": "true"},
+        )
+        return _file_from_api(resp.json())
+
+    def list_all(self) -> list[DriveFile]:
+        """Return every file and folder that is shared with the service account."""
+        return self._list("trashed = false")
+
     def list_folder(self, folder_id: str) -> list[DriveFile]:
         """Return every file directly inside *folder_id*.
 
@@ -316,12 +329,21 @@ class GoogleDriveClient:
             IntegrationError: if the folder is not shared with the service account.
                 An empty answer would make a sync delete all its documents.
         """
+        files = self._list(f"'{_escape_query(folder_id)}' in parents and trashed = false")
+        if not files and not self._is_folder_accessible(folder_id):
+            raise IntegrationError(
+                "gdrive", f"Folder {folder_id} was not found, or is not shared with this app"
+            )
+        return files
+
+    def _list(self, query: str) -> list[DriveFile]:
+        """Return all files that match *query*, from every page of the answer."""
         files: list[DriveFile] = []
         page_token: str | None = None
         while True:
             params = {
-                "q": f"'{_escape_query(folder_id)}' in parents and trashed = false",
-                "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,md5Checksum,size)",
+                "q": query,
+                "fields": f"nextPageToken,files({_FILE_FIELDS})",
                 "pageSize": 1000,
                 "includeItemsFromAllDrives": "true",
                 "supportsAllDrives": "true",
@@ -332,12 +354,7 @@ class GoogleDriveClient:
             files += [_file_from_api(item) for item in data.get("files") or []]
             page_token = data.get("nextPageToken")
             if not page_token:
-                break
-        if not files and not self._is_folder_accessible(folder_id):
-            raise IntegrationError(
-                "gdrive", f"Folder {folder_id} was not found, or is not shared with this app"
-            )
-        return files
+                return files
 
     def export(self, drive_file: DriveFile, mime_type: str) -> bytes:
         """Return a Google Doc or Sheet converted to *mime_type*."""

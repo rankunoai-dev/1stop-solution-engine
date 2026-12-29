@@ -145,3 +145,19 @@ class TestGlobEdgeCases:
         assert not cfg.should_index("CHANGELOG.md")
         # A nested CHANGELOG is not excluded by a non-** pattern
         assert cfg.should_index("docs/CHANGELOG.md")
+
+
+@pytest.mark.parametrize(
+    ("path", "indexed"),
+    [
+        ("Plans/REPORT.PDF", True),
+        ("a.docx", True),
+        ("deck.pptx", True),
+        ("tools.xlsx", True),
+        ("docs/notes.txt", True),
+        ("requirements.txt", False),
+        ("old.doc", False),
+    ],
+)
+def test_default_file_types(path: str, indexed: bool) -> None:
+    assert OneStopYaml().should_index(path) is indexed

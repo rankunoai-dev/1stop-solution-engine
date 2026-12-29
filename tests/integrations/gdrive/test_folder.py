@@ -108,3 +108,42 @@ def test_web_url_opens_docs_and_files(drive: GoogleDriveClient) -> None:
     assert provider.web_url("Guide.md") == "https://docs.google.com/document/d/d1/edit"
     assert provider.web_url("README.md") == "https://drive.google.com/file/d/f1/view"
     assert provider.web_url("missing.md") is None
+
+
+_SHEET = "application/vnd.google-apps.spreadsheet"
+_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def test_office_and_google_files_get_their_ending(drive: GoogleDriveClient) -> None:
+    provider = _provider(
+        drive,
+        _item("s1", "Plan", _SHEET),
+        _item("w1", "Report", _DOCX, size="9000000"),
+        _item("w2", "Old.doc", "application/msword", size="5"),
+    )
+    assert provider.list_paths() == ["Plan.xlsx", "Report.docx"]
+    assert provider.web_url("Plan.xlsx") == "https://docs.google.com/spreadsheets/d/s1/edit"
+    assert provider.skipped_files() == {"Old.doc": "old format, save it as .docx"}
+
+
+def test_version_is_the_hash_or_the_last_edit(drive: GoogleDriveClient) -> None:
+    provider = _provider(drive, _item("d1", "Guide", _DOC), _item("f1", "A.md", md5Checksum="m1"))
+    assert provider.file_version("A.md") == "m1"
+    assert provider.file_version("Guide.md") == "d1@t1"
+    assert provider.file_version("gone.md") is None
+
+
+def test_google_file_too_large_to_export_does_not_stop_the_sync(drive: GoogleDriveClient) -> None:
+    provider = _provider(drive, _item("s1", "Plan", _SHEET))
+    respx.get(f"{_FILES}/s1/export").respond(
+        403, json={"error": {"message": "This file is too large to be exported."}}
+    )
+    assert provider.read_file("Plan.xlsx") is None
+
+
+def test_one_file_can_be_the_source(drive: GoogleDriveClient) -> None:
+    respx.get(f"{_FILES}/f1").respond(json=_item("f1", "Notes.txt", "text/plain"))
+    provider = GDriveContentProvider(drive, file_id="f1")
+    assert provider.list_paths() == ["Notes.txt"]
+    with pytest.raises(ValueError, match="either"):
+        GDriveContentProvider(drive)

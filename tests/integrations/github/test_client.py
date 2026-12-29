@@ -2,10 +2,9 @@
 
 Covers:
   - current_revision: happy path, SHA caching, 404/403 errors
-  - list_paths: blob selection, security exclusions, per-file size limit,
-    20-MiB repo cap
+  - list_paths: blob selection, security exclusions, per-file size limits
   - read_file: happy path, 404/403 handling, security gate on direct calls,
-    binary skip, per-file size limit, 20-MiB running cap
+    binary skip, per-file size limit, download limit
   - _request: retry on 5xx, no retry on 403/404
 """
 
@@ -214,16 +213,37 @@ class TestListPaths:
             assert "large_binary.bin" not in paths
             assert "README.md" in paths
 
-    def test_repo_size_cap_stops_at_20_mib(
-        self, provider: GitHubContentProvider, monkeypatch: pytest.MonkeyPatch
+    def test_large_office_files_are_listed_and_unreadable_ones_named(
+        self, provider: GitHubContentProvider
     ) -> None:
-        # Lower the repo cap to 1000 bytes so we can test with small blobs.
-        monkeypatch.setattr("src.integrations.github.client._REPO_SIZE_LIMIT", 1_000)
         with respx.mock:
-            # 600 + 500 = 1100 > 1000 cap; only first file fits.
-            self._setup([_blob("a.md", 600), _blob("b.md", 500)])
-            paths = provider.list_paths()
-            assert paths == ["a.md"]
+            self._setup(
+                [
+                    _blob("report.docx", 9_000_000) | {"sha": "s1"},
+                    _blob("huge.pdf", 30_000_000),
+                    _blob("old.doc", 10),
+                    _blob("photo.png", 30_000_000),
+                ]
+            )
+            assert provider.list_paths() == ["report.docx"]
+            assert provider.file_version("report.docx") == "s1"
+            assert provider.file_version("gone.md") is None
+            assert provider.skipped_files() == {
+                "huge.pdf": "too large",
+                "old.doc": "old format, save it as .docx",
+            }
+
+    def test_file_over_1_mib_is_read_through_its_blob(
+        self, provider: GitHubContentProvider
+    ) -> None:
+        with respx.mock:
+            self._setup([_blob("big.pdf", 2_000_000) | {"sha": "s1"}])
+            blob = respx.get(f"{BASE}/repos/{REPO}/git/blobs/s1").respond(
+                json={"encoding": "base64", "size": 2_000_000, "content": _b64("no pdf")}
+            )
+            provider.list_paths()
+            assert provider.read_file("big.pdf") is None  # damaged, but it was downloaded
+            assert blob.called
 
 
 # ---------------------------------------------------------------------------
@@ -318,12 +338,10 @@ class TestReadFile:
             )
             assert provider.read_file("huge.md") is None
 
-    def test_running_bytes_cap_stops_at_20_mib(
+    def test_download_limit_stops_reading(
         self, provider: GitHubContentProvider, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Lower caps to small values so two small files can trigger the repo limit.
-        monkeypatch.setattr("src.integrations.github.client._FILE_SIZE_LIMIT", 1_000)
-        monkeypatch.setattr("src.integrations.github.client._REPO_SIZE_LIMIT", 1_000)
+        monkeypatch.setattr("src.integrations.github.client._DOWNLOAD_LIMIT", 1_000)
         chunk_a = "a" * 100
         chunk_b = "b" * 100
         with respx.mock:

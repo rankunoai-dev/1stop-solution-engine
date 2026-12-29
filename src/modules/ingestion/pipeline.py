@@ -64,6 +64,10 @@ __all__ = [
     "SyncResult",
     "classify_file_meta",
     "index_document",
+    "index_stamp",
+    "load_config",
+    "load_source_hashes",
+    "source_hashes",
     "sync_source",
 ]
 
@@ -71,6 +75,11 @@ _logger = logging.getLogger(__name__)
 
 # Files read at the same time.  Enough to be quick, few enough for GitHub.
 MAX_PARALLEL_READS = 8
+
+# Raise this when the text or the chunks of an unchanged file would come out
+# differently, or when files must be scanned for secrets again: every file is
+# then read once more.
+_INDEX_FORMAT = "1"
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +110,7 @@ class SyncResult:
     chunks_retired: int = 0
     files_quarantined: int = 0
     files_deleted: int = 0
+    files_unreadable: int = 0
 
 
 @dataclass
@@ -122,7 +132,11 @@ class FileClassification:
 
 @runtime_checkable
 class ContentProvider(Protocol):
-    """Abstraction over a remote document source (GitHub, Drive, etc.)."""
+    """Abstraction over a remote document source (GitHub, Drive, etc.).
+
+    A provider can also offer ``file_version(path)``, which lets a sync leave out
+    unchanged files, ``skipped_files()``, ``web_url(path)`` and ``extra_include``.
+    """
 
     def current_revision(self) -> str:
         """Return the HEAD revision identifier (commit SHA, Drive revision, …)."""
@@ -162,6 +176,43 @@ class NullScanner:
 def _content_hash(content: str) -> str:
     """Return the SHA-256 hex digest of *content* encoded as UTF-8."""
     return hashlib.sha256(content.encode()).hexdigest()
+
+
+def load_config(provider: ContentProvider, yaml_text: str | None) -> OneStopYaml:
+    """Return the settings in *yaml_text*, or the defaults for this kind of source.
+
+    Raises:
+        ParseError: if the file is invalid.  Falling back to the defaults would drop
+            every "restricted" rule and show private documents to staff.
+    """
+    cfg = OneStopYaml.from_text(yaml_text) if yaml_text else OneStopYaml()
+    extra: Sequence[str] = getattr(provider, "extra_include", ())
+    if extra and "include" not in cfg.model_fields_set:
+        cfg = cfg.model_copy(update={"include": [*cfg.include, *extra]})
+    return cfg
+
+
+def index_stamp(tool_name: str) -> str:
+    """Return a mark for how documents are indexed now; the tool name is in every chunk."""
+    return _content_hash(f"{_INDEX_FORMAT}|{tool_name}")[:8]
+
+
+def source_hashes(provider: ContentProvider, paths: list[str], stamp: str) -> dict[str, str]:
+    """Return ``{path: stamp and version}`` for the files whose version is known."""
+    file_version = getattr(provider, "file_version", None)
+    if file_version is None:
+        return {}
+    versions = {path: file_version(path) for path in paths}
+    return {path: f"{stamp}:{version}" for path, version in versions.items() if version}
+
+
+def _notice(unreadable: list[str]) -> str | None:
+    """Tell the admin which documents the chatbot does not know."""
+    if not unreadable:
+        return None
+    names = ", ".join(sorted(unreadable)[:5])
+    more = f" and {len(unreadable) - 5} more" if len(unreadable) > 5 else ""
+    return f"Not read: {names}{more}."
 
 
 def _select_indexable(paths: list[str], cfg: OneStopYaml) -> list[str]:
@@ -223,8 +274,12 @@ def classify_file_meta(path: str, content: str, cfg: OneStopYaml) -> FileClassif
 
 
 async def _load_source(conn: AsyncConnection, source_id: uuid.UUID) -> dict[str, Any]:
-    """Load a source row; raises ``KeyError`` if not found."""
-    result = await conn.execute(sa.select(t_sources).where(t_sources.c.id == source_id))
+    """Load a source row and the name of its tool; raises ``KeyError`` if not found."""
+    result = await conn.execute(
+        sa.select(t_sources, t_tools.c.name.label("tool_name"))
+        .join(t_tools, t_tools.c.id == t_sources.c.tool_id)
+        .where(t_sources.c.id == source_id)
+    )
     row = result.mappings().fetchone()
     if row is None:
         raise KeyError(f"Source {source_id} not found")
@@ -240,6 +295,7 @@ async def _load_existing_docs(conn: AsyncConnection, source_id: uuid.UUID) -> di
             t_documents.c.current_version_id.label("version_id"),
             t_documents.c.restricted,
             t_documents.c.authoritative,
+            t_documents.c.source_hash,
             t_document_versions.c.content_hash,
         )
         .join(
@@ -254,6 +310,16 @@ async def _load_existing_docs(conn: AsyncConnection, source_id: uuid.UUID) -> di
     )
     result = await conn.execute(stmt)
     return {row._mapping["path"]: dict(row._mapping) for row in result}
+
+
+async def load_source_hashes(conn: AsyncConnection, source_id: uuid.UUID) -> dict[str, str | None]:
+    """Return ``{path: source_hash}`` for the current documents of a source."""
+    rows = await conn.execute(
+        sa.select(t_documents.c.path, t_documents.c.source_hash).where(
+            t_documents.c.source_id == source_id, t_documents.c.is_deleted.is_(False)
+        )
+    )
+    return {row.path: row.source_hash for row in rows}
 
 
 async def _upsert_document(
@@ -293,6 +359,13 @@ async def _upsert_document(
     ).returning(t_documents.c.id)
     result = await conn.execute(stmt)
     return cast(uuid.UUID, result.scalar_one())
+
+
+async def _store_source_hash(conn: AsyncConnection, document_id: uuid.UUID, value: str) -> None:
+    """Remember which version of the file was read, so the next sync can leave it out."""
+    await conn.execute(
+        sa.update(t_documents).where(t_documents.c.id == document_id).values(source_hash=value)
+    )
 
 
 async def _store_urls(
@@ -374,10 +447,9 @@ async def _insert_chunks(
 
 
 async def _apply_flags(
-    conn: AsyncConnection, document_id: uuid.UUID, meta: FileClassification
+    conn: AsyncConnection, document_id: uuid.UUID, flags: dict[str, bool]
 ) -> list[uuid.UUID]:
     """Copy the access flags onto an unchanged document; return its chunk ids."""
-    flags = {"restricted": meta.restricted, "authoritative": meta.authoritative}
     await conn.execute(
         sa.update(t_documents)
         .where(t_documents.c.id == document_id)
@@ -552,9 +624,13 @@ async def _mark_deleted_docs(
 
 
 async def _update_source_revision(
-    conn: AsyncConnection, source_id: uuid.UUID, revision: str, cfg: OneStopYaml
+    conn: AsyncConnection,
+    source_id: uuid.UUID,
+    revision: str,
+    cfg: OneStopYaml,
+    notice: str | None,
 ) -> None:
-    """Stamp *revision*, the time and the ``1stop.yaml`` settings onto the source row."""
+    """Stamp *revision*, the time, the settings and *notice* onto the source row."""
     await conn.execute(
         sa.update(t_sources)
         .where(t_sources.c.id == source_id)
@@ -562,7 +638,7 @@ async def _update_source_revision(
             last_revision=revision,
             last_synced_at=datetime.now(UTC),
             status="active",
-            status_detail=None,
+            status_detail=notice,
             onestop_yaml=cfg.model_dump(),
         )
     )
@@ -587,7 +663,7 @@ async def sync_source(
       1. Load source; compare revision → skip if unchanged.
       2. Read ``1stop.yaml``.
       3. List and filter paths.
-      4. Fetch content, secret-scan, quarantine hits.
+      4. Fetch the files that changed, secret-scan, quarantine hits.
       5. For each clean file: classify, diff hash, version-swap, chunk, embed.
       6. Mark deleted documents.
       7. Stamp source last_revision and last_synced_at.
@@ -617,32 +693,37 @@ async def sync_source(
 
     # Step 2 — 1stop.yaml
     yaml_text = await asyncio.to_thread(provider.read_file, "1stop.yaml")
-    if yaml_text:
-        try:
-            cfg = OneStopYaml.from_text(yaml_text)
-        except ParseError:
-            # Falling back to defaults would drop every "restricted" rule and show
-            # private documents to staff, so keep the previous sync instead.
-            _logger.error("source %s: invalid 1stop.yaml; sync stopped", source_id)
-            raise
-    else:
-        cfg = OneStopYaml()
+    try:
+        cfg = load_config(provider, yaml_text)
+    except ParseError:
+        _logger.error("source %s: invalid 1stop.yaml; sync stopped", source_id)
+        raise
 
-    # Step 3 — path list
+    # Step 3 — path list, and what is stored already
     all_paths = await asyncio.to_thread(provider.list_paths)
     indexable = _select_indexable(all_paths, cfg)
+    existing = await _load_existing_docs(conn, source_id)
+    stamp = index_stamp(source["tool_name"])
+    hashes = await asyncio.to_thread(source_hashes, provider, indexable, stamp)
+    kept = [
+        path
+        for path in indexable
+        if path in hashes and existing.get(path, {}).get("source_hash") == hashes[path]
+    ]
 
-    # Step 4 — fetch content, a few files at a time
+    # Step 4 — fetch the other files, a few at a time
     gate = asyncio.Semaphore(MAX_PARALLEL_READS)
 
     async def _read(path: str) -> str | None:
         async with gate:
             return await asyncio.to_thread(provider.read_file, path)
 
-    texts = await asyncio.gather(*(_read(path) for path in indexable))
-    content_map = {
-        path: text for path, text in zip(indexable, texts, strict=True) if text is not None
-    }
+    to_read = sorted(set(indexable) - set(kept))
+    texts = await asyncio.gather(*(_read(path) for path in to_read))
+    content_map = {path: text for path, text in zip(to_read, texts, strict=True) if text}
+    skipped: dict[str, str] = getattr(provider, "skipped_files", dict)()
+    unreadable = [f"{p} ({why})" for p, why in skipped.items() if not cfg.is_excluded(p)]
+    unreadable += [f"{p} (no readable text)" for p in to_read if p not in content_map]
 
     # Step 4b — secret gate
     # In a thread: gitleaks runs as a separate process and would block the API.
@@ -663,34 +744,37 @@ async def sync_source(
             },
         )
 
-    # Step 5 — load existing doc state
-    existing = await _load_existing_docs(conn, source_id)
-
-    result = SyncResult(files_quarantined=len(scan_hits))
+    # Step 5 — store what changed
+    result = SyncResult(files_quarantined=len(scan_hits), files_unreadable=len(unreadable))
     retired_chunk_ids: list[uuid.UUID] = []
     reflagged_chunk_ids: list[uuid.UUID] = []
     changed: list[tuple[str, FileClassification, list[Any]]] = []
+    unchanged = list(kept)
 
     for path in clean_paths:
         content = content_map[path]
-        h = _content_hash(content)
-
-        existing_entry = existing.get(path)
-        if existing_entry and existing_entry.get("content_hash") == h:
-            result.files_unchanged += 1
-            # 1stop.yaml can change a file's flags without touching the file.
-            meta = classify_file_meta(path, content, cfg)
-            if (existing_entry["restricted"], existing_entry["authoritative"]) != (
-                meta.restricted,
-                meta.authoritative,
-            ):
-                reflagged_chunk_ids.extend(
-                    await _apply_flags(conn, existing_entry["document_id"], meta)
-                )
+        entry = existing.get(path)
+        if (
+            entry
+            and entry["content_hash"] == _content_hash(content)
+            and (entry["source_hash"] or "").startswith(f"{stamp}:")
+        ):
+            unchanged.append(path)
+            await _store_source_hash(conn, entry["document_id"], hashes.get(path, f"{stamp}:"))
             continue
-
         meta = classify_file_meta(path, content, cfg)
         changed.append((path, meta, list(chunk_document(content, meta.doc_type))))
+
+    for path in unchanged:
+        # 1stop.yaml can change a file's flags without touching the file.
+        entry = existing[path]
+        flags = {
+            "restricted": cfg.is_restricted(path),
+            "authoritative": cfg.is_authoritative(path),
+        }
+        if any(entry[name] != value for name, value in flags.items()):
+            reflagged_chunk_ids.extend(await _apply_flags(conn, entry["document_id"], flags))
+    result.files_unchanged = len(unchanged)
 
     # One embedding call for all changed files is much faster than one per file.
     all_texts = [chunk.text for _, _, chunks in changed for chunk in chunks]
@@ -711,7 +795,11 @@ async def sync_source(
         await conn.execute(
             sa.update(t_documents)
             .where(t_documents.c.id == doc_id)
-            .values(current_version_id=version_id, updated_at=sa.text("now()"))
+            .values(
+                current_version_id=version_id,
+                source_hash=hashes.get(path, f"{stamp}:"),
+                updated_at=sa.text("now()"),
+            )
         )
 
         n_inserted = await _insert_chunks(
@@ -727,11 +815,12 @@ async def sync_source(
         result.files_new_version += 1
         result.chunks_inserted += n_inserted
 
-    await _store_urls(conn, source_id, provider, clean_paths)
+    current_paths = [*kept, *clean_paths]
+    await _store_urls(conn, source_id, provider, current_paths)
 
     # Step 6 — mark deleted and deactivate their chunks
     n_deleted, deleted_chunk_ids = await _mark_deleted_docs(
-        conn, source_id, set(clean_paths), set(existing.keys())
+        conn, source_id, set(current_paths), set(existing.keys())
     )
     result.files_deleted = n_deleted
     retired_chunk_ids.extend(deleted_chunk_ids)
@@ -743,7 +832,7 @@ async def sync_source(
         await invalidate_for_chunks(conn, stale_chunk_ids)
 
     # Step 7 — stamp source
-    await _update_source_revision(conn, source_id, current_rev, cfg)
+    await _update_source_revision(conn, source_id, current_rev, cfg, _notice(unreadable))
     if cfg.stable is not None:
         await conn.execute(
             sa.update(t_tools)

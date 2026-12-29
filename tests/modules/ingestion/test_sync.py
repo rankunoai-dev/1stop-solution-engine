@@ -17,6 +17,7 @@ from src.core.errors import ConfigurationError
 from src.integrations.gdrive.folder import GDriveContentProvider
 from src.integrations.security.gitleaks import GitleaksRunner
 from src.integrations.security.regex_scanner import RegexSecretScanner
+from src.modules.ingestion.pipeline import SyncResult
 from src.modules.ingestion.sync import (
     SYNC_SOURCE_KIND,
     _build_scanner,
@@ -130,55 +131,50 @@ class TestEnqueueSyncSource:
 
 
 class TestPrefetchAndOffTransactionSync:
-    def test_prefetch_skips_when_revision_matches(self):
-        provider = MagicMock()
-        provider.current_revision.return_value = "rev-same"
-        assert _prefetch_provider(provider, "rev-same") is None
-        provider.list_paths.assert_not_called()
-        provider.read_file.assert_not_called()
+    def _provider(self, files: dict[str, str], versions: dict[str, str]) -> MagicMock:
+        provider = MagicMock(extra_include=())
+        provider.current_revision.return_value = "rev-new"
+        provider.list_paths.return_value = [p for p in files if p != "1stop.yaml"]
+        provider.read_file.side_effect = files.get
+        provider.file_version.side_effect = versions.get
+        return provider
 
     def test_prefetch_reads_only_indexable_files(self):
-        provider = MagicMock()
-        provider.current_revision.return_value = "rev-new"
-        provider.list_paths.return_value = ["README.md", "src/app.py", "docs/guide.md"]
         files = {
             "1stop.yaml": "include:\n  - '**/*.md'\n",
             "README.md": "# Hello",
+            "src/app.py": "x = 1",
             "docs/guide.md": "# Guide",
         }
-        provider.read_file.side_effect = lambda p: files.get(p)
-
-        snap = _prefetch_provider(provider, "rev-old")
-        assert snap is not None
+        snap = _prefetch_provider(self._provider(files, {}), {}, "s")
         assert snap.current_revision() == "rev-new"
         assert snap.list_paths() == ["README.md", "docs/guide.md"]
         assert snap.read_file("README.md") == "# Hello"
-        assert snap.read_file("src/app.py") is None
         assert snap.read_file("1stop.yaml") == files["1stop.yaml"]
+        with pytest.raises(RuntimeError):
+            snap.read_file("src/app.py")
 
-    async def test_sync_github_prefetches_before_opening_transaction(self):
-        source_id = uuid.uuid4()
+    def test_prefetch_downloads_only_changed_and_new_files(self):
+        files = dict.fromkeys(["same.md", "edited.md", "new.md", "other-tool-name.md"], "text")
+        versions = {"same.md": "v1", "edited.md": "v2", "new.md": "v1", "other-tool-name.md": "v1"}
+        known = {"same.md": "s:v1", "edited.md": "s:v1", "other-tool-name.md": "old:v1"}
+        provider = self._provider(files, versions)
+        _prefetch_provider(provider, known, "s")
+        read = {call.args[0] for call in provider.read_file.call_args_list}
+        assert read == {"1stop.yaml", "edited.md", "new.md", "other-tool-name.md"}
+
+    async def _sync(self, revision: str) -> list[str]:
+        """Run _sync_github against a repo at *revision*; return what happened, in order."""
         source = {
             "kind": "github_repo",
             "locator": {"repo": "org/repo", "branch": "main"},
             "last_revision": "rev-1",
+            "tool_name": "Bot",
         }
         events: list[str] = []
-
-        fake_settings = MagicMock()
-        fake_settings.github_token = SecretStr("ghp_test")
-
-        fake_prefetched = MagicMock()
-        fake_result = MagicMock(
-            files_new_version=1,
-            files_unchanged=0,
-            files_deleted=0,
-            files_quarantined=0,
-        )
-
-        async def fake_to_thread(fn, *args, **kwargs):
-            events.append("prefetch")
-            return fake_prefetched
+        provider = self._provider({"README.md": "# Hello"}, {})
+        provider.current_revision.return_value = revision
+        provider.read_file.side_effect = lambda path: events.append(f"read {path}")
 
         class FakeTx:
             async def __aenter__(self):
@@ -187,54 +183,32 @@ class TestPrefetchAndOffTransactionSync:
 
             async def __aexit__(self, *args):
                 events.append("tx_exit")
-                return False
 
-        async def fake_sync_source(conn, sid, prov, emb, **_kwargs):
+        async def fake_sync_source(*_args, **_kwargs):
             events.append("sync_source")
-            assert prov is fake_prefetched
-            return fake_result
+            return SyncResult()
 
+        settings = MagicMock(github_token=SecretStr("ghp_test"))
         with (
-            patch(
-                "src.modules.platform.settings.get_onestop_settings",
-                return_value=fake_settings,
-            ),
-            patch("src.integrations.github.client.GitHubContentProvider"),
+            patch("src.modules.platform.settings.get_onestop_settings", return_value=settings),
+            patch("src.integrations.github.client.GitHubContentProvider", return_value=provider),
             patch("src.integrations.embeddings.fastembed_local.get_embedder"),
-            patch("src.modules.ingestion.sync.asyncio.to_thread", side_effect=fake_to_thread),
-            patch("src.modules.platform.db.transaction", side_effect=lambda: FakeTx()),
+            patch("src.modules.platform.db.transaction", side_effect=FakeTx),
+            patch("src.modules.ingestion.pipeline.load_source_hashes", return_value={}),
             patch("src.modules.ingestion.pipeline.sync_source", side_effect=fake_sync_source),
         ):
-            await _sync_github(source_id, source)
+            await _sync_github(uuid.uuid4(), source)
+        return events
 
-        assert events == ["prefetch", "tx_enter", "sync_source", "tx_exit"]
+    async def test_files_are_read_while_no_transaction_is_open(self):
+        assert await self._sync("rev-2") == [
+            *("tx_enter", "tx_exit"),
+            *("read 1stop.yaml", "read README.md"),
+            *("tx_enter", "sync_source", "tx_exit"),
+        ]
 
-    async def test_sync_github_skips_transaction_when_revision_unchanged(self):
-        source_id = uuid.uuid4()
-        source = {
-            "kind": "github_repo",
-            "locator": {"repo": "org/repo", "branch": "main"},
-            "last_revision": "rev-same",
-        }
-        fake_settings = MagicMock()
-        fake_settings.github_token = SecretStr("ghp_test")
-
-        with (
-            patch(
-                "src.modules.platform.settings.get_onestop_settings",
-                return_value=fake_settings,
-            ),
-            patch("src.integrations.github.client.GitHubContentProvider"),
-            patch(
-                "src.modules.ingestion.sync.asyncio.to_thread",
-                new_callable=AsyncMock,
-                return_value=None,
-            ),
-            patch("src.modules.platform.db.transaction") as mock_tx,
-        ):
-            await _sync_github(source_id, source)
-
-        mock_tx.assert_not_called()
+    async def test_unchanged_revision_needs_no_transaction(self):
+        assert await self._sync("rev-1") == []
 
 
 class TestBuildScanner:
@@ -267,6 +241,14 @@ class TestSyncDriveFolder:
             pytest.raises(ConfigurationError, match="GDRIVE_SERVICE_ACCOUNT_JSON_B64"),
         ):
             await _sync_drive_folder(uuid.uuid4(), source)
+
+    async def test_source_without_a_place_fails(self):
+        settings = MagicMock(gdrive_service_account_json_b64=SecretStr("key"))
+        with (
+            patch("src.modules.platform.settings.get_onestop_settings", return_value=settings),
+            pytest.raises(ValueError, match="file_id"),
+        ):
+            await _sync_drive_folder(uuid.uuid4(), {"kind": "drive_file", "locator": {}})
 
     async def test_folder_is_read_and_passed_to_the_pipeline(self):
         settings = MagicMock(gdrive_service_account_json_b64=SecretStr("key"))

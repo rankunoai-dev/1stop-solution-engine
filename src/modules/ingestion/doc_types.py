@@ -172,8 +172,8 @@ def classify(path: str, content: str | None = None) -> DocType:
     if filename in _README_NAMES:
         return DocType.README
 
-    # 8. Any other Markdown / RST → guide
-    if filename.endswith((".md", ".rst", ".adoc", ".txt")):
+    # 8. Any other document → guide
+    if filename.endswith((".md", ".rst", ".adoc", ".txt", ".docx", ".pptx", ".pdf", ".xlsx")):
         return DocType.GUIDE
 
     # 9. Anything else

@@ -63,6 +63,25 @@ class _FakeProvider:
         return self._files.get(path)
 
 
+class _VersionedProvider(_FakeProvider):
+    """Also knows the version of each file, and counts what is read."""
+
+    def __init__(self, revision: str, files: dict[str, str], skipped: dict[str, str]) -> None:
+        super().__init__(revision, files)
+        self.read: list[str] = []
+        self._skipped = skipped
+
+    def file_version(self, path: str) -> str:
+        return f"hash of {self._files[path]}"
+
+    def skipped_files(self) -> dict[str, str]:
+        return self._skipped
+
+    def read_file(self, path: str) -> str | None:
+        self.read.append(path)
+        return super().read_file(path)
+
+
 class _FakeEmbedder:
     """Returns deterministic zero vectors (384-dim) for any text."""
 
@@ -243,6 +262,39 @@ class TestSyncSourceIntegration:
             )
         ).scalar()
         assert active_count == 0
+
+    async def test_only_changed_files_are_read(self, db_conn: AsyncConnection) -> None:
+        """The version of a file decides, and everything else about the sync still works."""
+        space_id, tool_id = await _create_space_and_tool(db_conn)
+        source_id = await _create_source(db_conn, space_id, tool_id)
+        files = {"a.md": "# A", "b.md": "# B", "c.md": "# C"}
+        first = _VersionedProvider("r1", files, {"old.doc": "old format"})
+        await sync_source(db_conn, source_id, first, _FakeEmbedder())
+        assert first.read == ["1stop.yaml", "a.md", "b.md", "c.md"]
+        source = await db_conn.execute(sa.select(t_sources).where(t_sources.c.id == source_id))
+        assert source.one().status_detail == "Not read: old.doc (old format)."
+
+        yaml = "restricted: [a.md]"
+        files = {"1stop.yaml": yaml, "a.md": "# A", "b.md": "# B2", "d.md": ""}
+        second = _VersionedProvider("r2", files, {})
+        result = await sync_source(db_conn, source_id, second, _FakeEmbedder())
+        assert second.read == ["1stop.yaml", "b.md", "d.md"]
+        assert (result.files_unchanged, result.files_new_version) == (1, 1)
+        assert (result.files_deleted, result.files_unreadable) == (1, 1)
+        rows = await db_conn.execute(
+            sa.select(t_documents).where(t_documents.c.source_id == source_id)
+        )
+        docs = {row.path: row for row in rows}
+        assert docs["a.md"].restricted and not docs["a.md"].is_deleted
+        assert docs["c.md"].is_deleted
+
+        # A renamed tool is in every chunk, so everything is read again.
+        await db_conn.execute(
+            sa.update(t_tools).where(t_tools.c.id == tool_id).values(name="New name")
+        )
+        third = _VersionedProvider("r3", files, {})
+        result = await sync_source(db_conn, source_id, third, _FakeEmbedder())
+        assert result.files_new_version == 2
 
     async def test_deleted_file_marked_is_deleted(self, db_conn: AsyncConnection) -> None:
         """A file removed from the source has is_deleted set to True."""

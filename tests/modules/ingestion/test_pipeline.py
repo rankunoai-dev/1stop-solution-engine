@@ -423,6 +423,7 @@ class TestSyncSourceMocked:
             "last_revision": None,
             "space_id": space_id,
             "tool_id": tool_id,
+            "tool_name": "Bot",
         }
 
         # _load_existing_docs — empty iterable result
@@ -456,6 +457,7 @@ class TestSyncSourceMocked:
             "last_revision": None,
             "space_id": space_id,
             "tool_id": tool_id,
+            "tool_name": "Bot",
         }
         existing_result = MagicMock()
         existing_result.__iter__ = MagicMock(return_value=iter([]))
@@ -543,6 +545,7 @@ class TestPipelineHelpersMocked:
             "last_revision": "rev1",
             "space_id": space_id,
             "tool_id": tool_id,
+            "tool_name": "Bot",
         }
         existing_row = MagicMock()
         existing_row._mapping = {
@@ -550,6 +553,9 @@ class TestPipelineHelpersMocked:
             "document_id": deleted_doc_id,
             "version_id": uuid.uuid4(),
             "content_hash": "hash1",
+            "source_hash": None,
+            "restricted": False,
+            "authoritative": False,
         }
         existing_res = MagicMock()
         existing_res.__iter__ = MagicMock(return_value=iter([existing_row]))
@@ -593,6 +599,7 @@ class TestPipelineHelpersMocked:
             "last_revision": "rev1",
             "space_id": space_id,
             "tool_id": tool_id,
+            "tool_name": "Bot",
         }
         existing_row = MagicMock()
         existing_row._mapping = {
@@ -600,6 +607,9 @@ class TestPipelineHelpersMocked:
             "document_id": uuid.uuid4(),
             "version_id": old_version_id,
             "content_hash": "different-hash",
+            "source_hash": None,
+            "restricted": False,
+            "authoritative": False,
         }
         existing_res = MagicMock()
         existing_res.__iter__ = MagicMock(return_value=iter([existing_row]))

@@ -37,6 +37,11 @@ class OneStopYaml(StrictModel):
     include: list[str] = [
         "**/*.md",
         "**/*.rst",
+        "**/*.docx",
+        "**/*.pptx",
+        "**/*.pdf",
+        "**/*.xlsx",
+        "docs/**/*.txt",
         "openapi.yaml",
         "openapi.json",
         "openapi.yml",
@@ -77,9 +82,11 @@ class OneStopYaml(StrictModel):
         A path is ingested when it matches at least one ``include`` pattern and
         does *not* match any ``exclude`` pattern.  Exclusion takes precedence.
         """
-        if any(_match_glob(path, pat) for pat in self.exclude):
-            return False
-        return any(_match_glob(path, pat) for pat in self.include)
+        return not self.is_excluded(path) and any(_match_glob(path, pat) for pat in self.include)
+
+    def is_excluded(self, path: str) -> bool:
+        """Return True if *path* matches an ``exclude`` glob pattern."""
+        return any(_match_glob(path, pat) for pat in self.exclude)
 
     def is_authoritative(self, path: str) -> bool:
         """Return True if *path* matches an ``authoritative`` glob pattern."""
@@ -100,10 +107,11 @@ def _match_glob(path: str, pattern: str) -> bool:
 
     Segments are compared with ``fnmatch.fnmatch`` so ``*`` and ``?`` work as
     usual within a single directory component.  ``**`` matches zero or more
-    directory components.
+    directory components.  Upper and lower case are the same, so ``*.pdf`` also
+    finds ``REPORT.PDF``.
     """
-    path = path.replace("\\", "/").strip("/")
-    pattern = pattern.replace("\\", "/").strip("/")
+    path = path.replace("\\", "/").strip("/").lower()
+    pattern = pattern.replace("\\", "/").strip("/").lower()
     return _seg_match(path.split("/"), pattern.split("/"))
 
 
@@ -121,6 +129,6 @@ def _seg_match(path_parts: list[str], pat_parts: list[str]) -> bool:
         return False
     if not path_parts:
         return False
-    return fnmatch.fnmatch(path_parts[0], pat_parts[0]) and _seg_match(
+    return fnmatch.fnmatchcase(path_parts[0], pat_parts[0]) and _seg_match(
         path_parts[1:], pat_parts[1:]
     )
