@@ -64,10 +64,22 @@ def parse_drive_folder(value: str) -> str | None:
     return match.group("id") if match else None
 
 
-def top_items(files: list[DriveFile]) -> list[DriveFile]:
-    """Return the files and folders that are not inside another folder of the list."""
-    ids = {file.id for file in files}
-    return [file for file in files if file.parent_id not in ids]
+def top_items(files: list[DriveFile]) -> list[tuple[str, DriveFile]]:
+    """Return what an admin can pick, each with the name of the shared folder it is in.
+
+    That is everything directly inside the shared folders, and files that are shared
+    on their own.  Deeper folders are left out: they come with the folder above them.
+    """
+    by_id = {file.id: file for file in files}
+    items = []
+    for file in files:
+        parent = by_id.get(file.parent_id or "")
+        if parent is None:
+            if file.mime_type != GOOGLE_FOLDER_MIME:
+                items.append(("", file))
+        elif parent.parent_id not in by_id:
+            items.append((parent.name, file))
+    return items
 
 
 def is_readable(file: DriveFile) -> bool:

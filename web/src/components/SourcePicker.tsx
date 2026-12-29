@@ -42,6 +42,8 @@ export function SourcePicker({ toolId, sources, onAdded }: Props) {
     mine.flatMap((s) => [s.locator.folder_id, s.locator.file_id, s.locator.repo]).map(String),
   )
 
+  // The shared folder is only worth showing when there are several.
+  const severalFolders = new Set(drive?.map((d) => d.folder)).size > 1
   const driveOptions: Option[] | null = drive && drive.map((item) => {
     let disabled: string | undefined
     if (added.has(item.id)) disabled = 'already added'
@@ -49,6 +51,7 @@ export function SourcePicker({ toolId, sources, onAdded }: Props) {
     return {
       id: item.id,
       label: item.kind === 'folder' ? `📁 ${item.name}` : item.name,
+      detail: severalFolders ? item.folder : undefined,
       disabled,
     }
   })

@@ -177,6 +177,7 @@ async def test_lists_of_github_and_drive(
     drive = MagicMock()
     drive.return_value.__enter__.return_value.list_all.return_value = [
         DriveFile(id="f1", name="b.md", mime_type="text/markdown", parents=["d2"]),
+        DriveFile(id="f3", name="c.md", mime_type="text/markdown", parents=["d1"]),
         DriveFile(id="f2", name="a.png", mime_type="image/png", parents=["not-shared"]),
         DriveFile(id="d2", name="Sub", mime_type=GOOGLE_FOLDER_MIME, parents=["d1"]),
         DriveFile(id="d1", name="Docs", mime_type=GOOGLE_FOLDER_MIME, parents=["hidden"]),
@@ -186,10 +187,11 @@ async def test_lists_of_github_and_drive(
         {"name": "acme/one", "branch": "main", "private": True}
     ]
     items = (await client.get("/api/v1/admin/drive/items")).json()
-    # "Sub" and "b.md" are inside "Docs", so they come with it and are not listed.
-    assert [(i["id"], i["kind"], i["readable"]) for i in items] == [
-        ("d1", "folder", True),
-        ("f2", "file", False),
+    # "Docs" is the shared folder, so its content is listed; "b.md" comes with "Sub".
+    assert [(i["id"], i["kind"], i["folder"], i["readable"]) for i in items] == [
+        ("d2", "folder", "Docs", True),
+        ("f2", "file", "", False),
+        ("f3", "file", "Docs", True),
     ]
 
     def refuse(_token: str) -> None:

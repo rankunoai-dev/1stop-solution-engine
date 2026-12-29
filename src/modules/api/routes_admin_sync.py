@@ -27,8 +27,8 @@ GET  /api/v1/admin/github/repos
     List the repositories that the app can read.
 
 GET  /api/v1/admin/drive/items
-    List the folders and files that are shared with the app in Google Drive, without
-    those that are inside a listed folder.
+    List the folders and files directly inside the Google Drive folders that are shared
+    with the app.
 """
 
 from __future__ import annotations
@@ -215,6 +215,7 @@ class DriveItem(BaseModel):
     id: str
     name: str
     kind: Literal["folder", "file"]
+    folder: str
     readable: bool
 
 
@@ -505,7 +506,7 @@ async def list_github_repos(admin: UserRow = Depends(require_admin)) -> list[Any
 
 @router_admin_sync.get("/drive/items", response_model=list[DriveItem])
 async def list_drive_items(admin: UserRow = Depends(require_admin)) -> list[dict[str, Any]]:
-    """List the shared folders and files, folders first; what is inside a folder is left out."""
+    """List what is directly inside the shared folders, folders first."""
     _ = admin
     key = get_onestop_settings().gdrive_service_account_json_b64
     if key is None:
@@ -521,8 +522,9 @@ async def list_drive_items(admin: UserRow = Depends(require_admin)) -> list[dict
             "id": file.id,
             "name": file.name,
             "kind": "folder" if file.mime_type == GOOGLE_FOLDER_MIME else "file",
+            "folder": folder,
             "readable": file.mime_type == GOOGLE_FOLDER_MIME or is_readable(file),
         }
-        for file in top_items(files)
+        for folder, file in top_items(files)
     ]
     return sorted(items, key=lambda i: (i["kind"] == "file", str(i["name"]).lower()))

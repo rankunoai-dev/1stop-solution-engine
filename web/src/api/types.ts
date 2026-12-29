@@ -41,6 +41,8 @@ export interface DriveItem {
   id: string
   name: string
   kind: 'folder' | 'file'
+  /** The shared folder it is in; empty for a file that is shared on its own. */
+  folder: string
   readable: boolean
 }
 export interface SyncEnqueuedResponse {

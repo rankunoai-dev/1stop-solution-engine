@@ -28,7 +28,7 @@ This document lists what is not built, not connected, not good enough yet, or no
 - **Column names.** Common names are understood. The names in the real sheet still have to be checked.
 - **Tools removed from the sheet.** They stay in the app.
 - **Scanned PDFs.** They hold pictures instead of text, so nothing can be read from them.
-- **Part of a folder.** The list shows only the top folders and files, and a folder is added with all its subfolders. To use one subfolder alone, paste its address.
+- **Part of a folder.** The list shows what is directly inside a shared folder, and a folder is added with all its subfolders. To use a deeper folder alone, or a whole shared folder, paste its address.
 
 ### 2.2 GitHub
 

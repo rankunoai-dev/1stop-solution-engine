@@ -5,7 +5,7 @@ import type { DriveItem, SourceStatus } from '../api/types'
 import { SourcePicker } from './SourcePicker'
 
 function item(id: string, over: Partial<DriveItem> = {}): DriveItem {
-  return { id, name: id, kind: 'file', readable: true, ...over }
+  return { id, name: id, kind: 'file', folder: 'shared', readable: true, ...over }
 }
 
 const DRIVE = [
