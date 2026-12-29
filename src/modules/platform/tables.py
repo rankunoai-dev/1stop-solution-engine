@@ -24,6 +24,19 @@ from __future__ import annotations
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+
+class _Vector384(sa.types.UserDefinedType[str]):
+    """pgvector(384) column; values are bound as text (``json.dumps`` of a float list)."""
+
+    cache_ok = True
+
+    def get_col_spec(self, **_: object) -> str:
+        return "vector(384)"
+
+    def bind_expression(self, bindvalue: sa.BindParameter[str]) -> sa.ColumnElement[str]:
+        return sa.cast(bindvalue, self)
+
+
 __all__ = [
     "metadata",
     # R0 platform tables
@@ -575,9 +588,7 @@ t_chunks = sa.Table(
     # fts is GENERATED ALWAYS AS (to_tsvector('english', text)) STORED in Postgres;
     # declared as a plain column here so Python can read it.
     sa.Column("fts", sa.Text()),
-    # embedding is vector(384) in Postgres; Text placeholder here.
-    # Use raw SQL for vector operations; pgvector has no SQLAlchemy type in base.
-    sa.Column("embedding", sa.Text()),
+    sa.Column("embedding", _Vector384()),
     sa.Column("embedding_model", sa.Text()),
     sa.Column(
         "feedback_score",
