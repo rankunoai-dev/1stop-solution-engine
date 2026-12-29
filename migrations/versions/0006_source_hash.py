@@ -37,7 +37,7 @@ def upgrade() -> None:
     op.execute(
         """
         INSERT INTO onestop.jobs (kind, payload, idempotency_key)
-        SELECT 'index_document', jsonb_build_object('document_id', d.id),
+        SELECT 'ingestion.index_document', jsonb_build_object('document_id', d.id),
                'index-again-' || d.current_version_id
         FROM onestop.documents d
         JOIN onestop.sources s ON s.id = d.source_id
