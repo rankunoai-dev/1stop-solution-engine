@@ -398,7 +398,7 @@ New database migration: `0006` adds the column `documents.source_hash` and remov
 | Four real Drive folders and one real file, with Word, PowerPoint, Excel and Markdown files | Synced |
 | Second sync of a Drive folder with nine files, nothing changed | No download; the first sync needed 10 requests |
 | Question asked and connection closed at once | The answer was saved |
-| Python tests without a database | 978 pass |
+| Python tests without a database | 979 pass |
 | Python integration tests | 176 pass |
 | Web app tests | 77 pass |
 | Type checks, lint, layer rules and web build | Pass |
