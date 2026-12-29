@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from src.integrations.embeddings.base import Embedder
 from src.integrations.security.gitleaks import GitleaksFinding
 from src.modules.assistant.cache import invalidate_for_chunks
-from src.modules.ingestion.chunker import chunk_document
+from src.modules.ingestion.chunker import Chunk, chunk_document
 from src.modules.ingestion.doc_types import (
     AdrStatus,
     DocType,
@@ -42,6 +42,7 @@ from src.modules.ingestion.doc_types import (
     extract_date,
     extract_title,
 )
+from src.modules.ingestion.header import HEADER_START, add_headers
 from src.modules.ingestion.onestop_yaml import OneStopYaml, ParseError
 from src.modules.platform.audit import record as record_audit
 from src.modules.platform.tables import (
@@ -411,6 +412,17 @@ async def _insert_version(
     return cast(uuid.UUID, result.scalar_one())
 
 
+def _chunks(content: str, tool_name: str, path: str, meta: FileClassification) -> list[Chunk]:
+    """Split *content* and put the header line on every chunk."""
+    return add_headers(
+        chunk_document(content, meta.doc_type),
+        tool=tool_name,
+        document=meta.title or path,
+        doc_type=meta.doc_type,
+        updated=meta.doc_date,
+    )
+
+
 async def _insert_chunks(
     conn: AsyncConnection,
     space_id: uuid.UUID,
@@ -481,8 +493,9 @@ async def index_document(conn: AsyncConnection, document_id: uuid.UUID, embedder
         Number of chunks inserted.
     """
     result = await conn.execute(
-        sa.select(t_documents, t_document_versions.c.raw_content)
+        sa.select(t_documents, t_document_versions.c.raw_content, t_tools.c.name.label("tool_name"))
         .join(t_document_versions, t_document_versions.c.id == t_documents.c.current_version_id)
+        .join(t_tools, t_tools.c.id == t_documents.c.tool_id)
         .where(t_documents.c.id == document_id, t_documents.c.is_deleted.is_(False))
         .with_for_update(of=t_documents)
     )
@@ -492,15 +505,25 @@ async def index_document(conn: AsyncConnection, document_id: uuid.UUID, embedder
     version_id: uuid.UUID = doc["current_version_id"]
 
     active = await conn.execute(
-        sa.select(t_chunks.c.document_version_id)
+        sa.select(
+            t_chunks.c.document_version_id,
+            sa.func.bool_and(t_chunks.c.text.startswith(HEADER_START)),
+        )
         .join(t_document_versions, t_document_versions.c.id == t_chunks.c.document_version_id)
         .where(t_document_versions.c.document_id == document_id, t_chunks.c.is_active.is_(True))
-        .distinct()
+        .group_by(t_chunks.c.document_version_id)
     )
-    active_versions = {cast(uuid.UUID, row[0]) for row in active.fetchall()}
+    active_versions = {cast(uuid.UUID, row[0]): bool(row[1]) for row in active.fetchall()}
+
+    retired: list[uuid.UUID] = []
+    # Chunks from before the header line was added are replaced as well.
+    up_to_date = active_versions.get(version_id, False)
+    for old_version_id in active_versions:
+        if old_version_id != version_id or not up_to_date:
+            retired.extend(await _retire_chunks(conn, old_version_id))
 
     inserted = 0
-    if version_id not in active_versions:
+    if not up_to_date:
         meta = FileClassification(
             doc_type=DocType(doc["doc_type"]),
             adr_status=None,
@@ -509,7 +532,7 @@ async def index_document(conn: AsyncConnection, document_id: uuid.UUID, embedder
             authoritative=doc["authoritative"],
             restricted=doc["restricted"],
         )
-        chunks = chunk_document(doc["raw_content"], meta.doc_type)
+        chunks = _chunks(doc["raw_content"], doc["tool_name"], doc["path"], meta)
         vectors = await asyncio.to_thread(embedder.embed, [c.text for c in chunks])
         inserted = await _insert_chunks(
             conn,
@@ -522,9 +545,6 @@ async def index_document(conn: AsyncConnection, document_id: uuid.UUID, embedder
             meta,
         )
 
-    retired: list[uuid.UUID] = []
-    for old_version_id in active_versions - {version_id}:
-        retired.extend(await _retire_chunks(conn, old_version_id))
     if retired:
         await invalidate_for_chunks(conn, retired)
     return inserted
@@ -763,7 +783,7 @@ async def sync_source(
             await _store_source_hash(conn, entry["document_id"], hashes.get(path, f"{stamp}:"))
             continue
         meta = classify_file_meta(path, content, cfg)
-        changed.append((path, meta, list(chunk_document(content, meta.doc_type))))
+        changed.append((path, meta, _chunks(content, source["tool_name"], path, meta)))
 
     for path in unchanged:
         # 1stop.yaml can change a file's flags without touching the file.

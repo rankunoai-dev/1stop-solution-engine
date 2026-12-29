@@ -437,6 +437,9 @@ class TestPublishedDocuments:
             ).scalar_one()
             assert await index_document(db_conn, doc_id, _FakeEmbedder()) == 1
             assert await index_document(db_conn, doc_id, _FakeEmbedder()) == 0
+        # Chunks from before the header line was added are replaced.
+        await db_conn.execute(sa.update(t_chunks).values(text="No header."))
+        assert await index_document(db_conn, doc_id, _FakeEmbedder()) == 1
 
         await sync_source(
             db_conn, repo_source, _FakeProvider("rev1", {"README.md": "# Hi"}), _FakeEmbedder()

@@ -33,6 +33,19 @@ def upgrade() -> None:
         "UPDATE onestop.sources SET last_revision = NULL "
         "WHERE kind IN ('github_repo', 'drive_file')"
     )
+    # Published tool cards and FAQs are not in a source: index them once more too.
+    op.execute(
+        """
+        INSERT INTO onestop.jobs (kind, payload, idempotency_key)
+        SELECT 'index_document', jsonb_build_object('document_id', d.id),
+               'index-again-' || d.current_version_id
+        FROM onestop.documents d
+        JOIN onestop.sources s ON s.id = d.source_id
+        WHERE s.kind NOT IN ('github_repo', 'drive_file')
+          AND d.current_version_id IS NOT NULL AND NOT d.is_deleted
+        ON CONFLICT DO NOTHING
+        """
+    )
     op.execute("DELETE FROM onestop.schedules WHERE name = 'feedback_digest'")
     op.execute(
         "DELETE FROM onestop.jobs WHERE kind = 'feedback_digest' AND status IN ('queued', 'failed')"
