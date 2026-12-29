@@ -22,7 +22,7 @@ OFFICE_SUFFIXES: Final = frozenset({".docx", ".pptx", ".pdf", ".xlsx"})
 _OLD_SUFFIXES: Final = frozenset({".doc", ".ppt", ".xls"})
 
 _MAX_TEXT_BYTES: Final = 1_048_576  # 1 MiB
-_MAX_OFFICE_BYTES: Final = 20_971_520  # 20 MiB: mostly pictures, which are dropped
+_MAX_OFFICE_BYTES: Final = 15_728_640  # 15 MiB: mostly pictures, which are dropped
 # A small office file can unpack to gigabytes; no real document comes close to this.
 _MAX_UNPACKED_BYTES: Final = 209_715_200  # 200 MiB
 _MAX_ROWS_PER_SHEET: Final = 5_000

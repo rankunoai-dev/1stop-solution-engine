@@ -5,7 +5,7 @@ the GitHub REST API v2022-11-28.  Authentication is via a Personal Access Token
 or GitHub App installation token passed at construction time.
 
 Resource limits (ARCHITECTURE §6.2):
-  * 1 MiB per text file, 20 MiB per Word, PowerPoint, PDF or Excel file.
+  * 1 MiB per text file, 15 MiB per Word, PowerPoint, PDF or Excel file.
   * 100 MiB of downloads in one sync; unchanged files are not downloaded.
   * Rate: 80 req/min client-side (GitHub allows 5 000/hour for authenticated
     tokens; 80 RPM is deliberately conservative to leave headroom for bursts

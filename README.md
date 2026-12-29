@@ -50,7 +50,7 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Secret scan of every document with gitleaks before it is stored; files with secrets go to quarantine; no scan, no sync | Dec 2026 |
 | Tool list import from a CSV upload, or from an Excel file or Google Sheet in Google Drive (the import from Drive is tested only with a stand-in) | Dec 2026 |
 | Sources page: two lists show every Drive folder and file and every GitHub repository that 1Stop can open; several can be ticked and added in one step | Dec 2026 |
-| File types: Markdown, text, Word, PowerPoint, Excel, PDF with real text, and Google Docs, Sheets and Slides, up to 20 MB each; scanned PDFs are not read | Dec 2026 |
+| File types: Markdown, text, Word, PowerPoint, Excel, PDF with real text, and Google Docs, Sheets and Slides; up to 15 MB for Word, PowerPoint, Excel and PDF files and 1 MB for text and Markdown; scanned PDFs are not read | Dec 2026 |
 | Every stored section starts with a line that names its tool, document, type and heading | Dec 2026 |
 | Index document: the owner of a tool writes `1stop.md`, and the AI gets it with every question about that tool ([template](docs/INDEX_DOCUMENT_TEMPLATE.md)) | Dec 2026 |
 | Chat: strict tool filter, wrong source numbers removed while the answer is typed, answers finished and saved after the page is closed, a clear message when the AI provider is busy | Dec 2026 |

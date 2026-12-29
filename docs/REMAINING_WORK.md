@@ -38,7 +38,7 @@ This document lists what is not built, not connected, not good enough yet, or no
 - **Changing or removing a source.** The Sources page can add and sync repositories, but not edit or remove them.
 - **Updates.** Syncs run once a week or on request. A push to GitHub does not start one. A job that checks every few hours can be added.
 - **Request limit.** Without a token, GitHub allows 60 requests an hour. A sync needs about one per changed file.
-- **Large files.** Files over 20 MB are skipped, and the Sources page says so.
+- **Large files.** Word, PowerPoint, Excel and PDF files over 15 MB and text files over 1 MB are skipped, and the Sources page says so.
 - **Renamed files.** They count as a deleted file plus a new one.
 
 ## 3. Other parts that are not built or not connected

@@ -383,7 +383,7 @@ New database migration: `0005` adds the column `documents.url`. The links appear
 | Problem | Fix | Also affects |
 | --- | --- | --- |
 | After every new commit or Drive change, all files were downloaded again. | GitHub and Drive give a hash or change time for each file. Only new and changed files are downloaded. | Column `documents.source_hash` |
-| Only Markdown files, and Google Docs in Drive, could be read. | Word, PowerPoint, Excel, PDF, text files, Google Sheets and Slides are turned into Markdown first. Files over 20 MB are skipped. | New packages `python-docx`, `python-pptx`, `pypdf` |
+| Only Markdown files, and Google Docs in Drive, could be read. | Word, PowerPoint, Excel, PDF, text files, Google Sheets and Slides are turned into Markdown first. Files over 15 MB are skipped (text files: 1 MB). | New packages `python-docx`, `python-pptx`, `pypdf` |
 | Sources had to be added one by one, by address. | Two lists show all Drive folders and files and all repositories. Several can be ticked. The first sync starts by itself. | Sources page |
 | A stored section did not say which tool or document it came from. | Every section starts with a header line. | All sections are embedded once more |
 | Ratings changed the search order after very few votes. | The rating is removed. The old table stays. | Chat page, weekly summary |
