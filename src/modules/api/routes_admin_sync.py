@@ -27,7 +27,8 @@ GET  /api/v1/admin/github/repos
     List the repositories that the app can read.
 
 GET  /api/v1/admin/drive/items
-    List the folders and files that are shared with the app in Google Drive.
+    List the folders and files that are shared with the app in Google Drive, without
+    those that are inside a listed folder.
 """
 
 from __future__ import annotations
@@ -48,9 +49,9 @@ from src.core.errors import RankunoError
 from src.integrations.gdrive.client import DriveFile, GoogleDriveClient
 from src.integrations.gdrive.folder import (
     GOOGLE_FOLDER_MIME,
-    drive_paths,
     is_readable,
     parse_drive_folder,
+    top_items,
 )
 from src.integrations.gdrive.registry import parse_github_repo, slugify_tool_name
 from src.integrations.github.client import list_repositories
@@ -214,8 +215,6 @@ class DriveItem(BaseModel):
     id: str
     name: str
     kind: Literal["folder", "file"]
-    folder: str
-    parent_id: str | None
     readable: bool
 
 
@@ -506,7 +505,7 @@ async def list_github_repos(admin: UserRow = Depends(require_admin)) -> list[Any
 
 @router_admin_sync.get("/drive/items", response_model=list[DriveItem])
 async def list_drive_items(admin: UserRow = Depends(require_admin)) -> list[dict[str, Any]]:
-    """List the folders and files that are shared with the app, folders first."""
+    """List the shared folders and files, folders first; what is inside a folder is left out."""
     _ = admin
     key = get_onestop_settings().gdrive_service_account_json_b64
     if key is None:
@@ -517,18 +516,13 @@ async def list_drive_items(admin: UserRow = Depends(require_admin)) -> list[dict
             return client.list_all()
 
     files = await _ask(load)
-    paths = drive_paths(files)
     items = [
         {
             "id": file.id,
             "name": file.name,
             "kind": "folder" if file.mime_type == GOOGLE_FOLDER_MIME else "file",
-            "folder": paths[file.id],
-            "parent_id": file.parent_id,
             "readable": file.mime_type == GOOGLE_FOLDER_MIME or is_readable(file),
         }
-        for file in files
+        for file in top_items(files)
     ]
-    return sorted(
-        items, key=lambda i: (i["kind"] == "file", str(i["folder"]).lower(), str(i["name"]).lower())
-    )
+    return sorted(items, key=lambda i: (i["kind"] == "file", str(i["name"]).lower()))

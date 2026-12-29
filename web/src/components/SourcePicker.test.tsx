@@ -5,12 +5,11 @@ import type { DriveItem, SourceStatus } from '../api/types'
 import { SourcePicker } from './SourcePicker'
 
 function item(id: string, over: Partial<DriveItem> = {}): DriveItem {
-  return { id, name: id, kind: 'file', folder: '', parent_id: null, readable: true, ...over }
+  return { id, name: id, kind: 'file', readable: true, ...over }
 }
 
 const DRIVE = [
   item('docs', { kind: 'folder' }),
-  item('plan.docx', { parent_id: 'docs', folder: 'docs' }),
   item('photo.png', { readable: false }),
   item('notes.md'),
 ]
@@ -42,10 +41,8 @@ describe('SourcePicker', () => {
     render(<SourcePicker toolId="t1" sources={[]} onAdded={onAdded} />)
 
     await openList(/Google Drive/)
-    fireEvent.click(box(/plan.docx/))
     fireEvent.click(box(/📁 docs/))
     fireEvent.click(box(/notes.md/))
-    expect(box(/plan.docx/).disabled).toBe(true) // comes with its folder
     expect(box(/photo.png/).disabled).toBe(true)
     fireEvent.mouseDown(document.body)
 

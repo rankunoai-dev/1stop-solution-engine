@@ -1,6 +1,6 @@
 """Google Drive folder, or a single file, as a document source (R1.4).
 
-Reads the files directly inside one shared folder; subfolders are not read.
+Reads all files in one shared folder and in the folders inside it.
 Google Docs are exported as Markdown, so their headings survive.  Sheets and
 Slides are exported as Excel and PowerPoint files and converted like those.
 """
@@ -23,9 +23,9 @@ from src.integrations.gdrive.client import (
 __all__ = [
     "GOOGLE_FOLDER_MIME",
     "GDriveContentProvider",
-    "drive_paths",
     "is_readable",
     "parse_drive_folder",
+    "top_items",
 ]
 
 GOOGLE_FOLDER_MIME: Final = "application/vnd.google-apps.folder"
@@ -64,23 +64,10 @@ def parse_drive_folder(value: str) -> str | None:
     return match.group("id") if match else None
 
 
-def drive_paths(files: list[DriveFile]) -> dict[str, str]:
-    """Return ``{file id: folder names above it, "A / B"}`` for a list of files.
-
-    A folder that is not shared with the app is not in the list and is left out.
-    """
-    by_id = {file.id: file for file in files}
-    paths = {}
-    for file in files:
-        names: list[str] = []
-        seen = {file.id}
-        parent = by_id.get(file.parent_id or "")
-        while parent is not None and parent.id not in seen:
-            seen.add(parent.id)
-            names.insert(0, parent.name)
-            parent = by_id.get(parent.parent_id or "")
-        paths[file.id] = " / ".join(names)
-    return paths
+def top_items(files: list[DriveFile]) -> list[DriveFile]:
+    """Return the files and folders that are not inside another folder of the list."""
+    ids = {file.id for file in files}
+    return [file for file in files if file.parent_id not in ids]
 
 
 def is_readable(file: DriveFile) -> bool:
@@ -106,19 +93,29 @@ class GDriveContentProvider:
         self._files: dict[str, DriveFile] | None = None
         self._skipped: dict[str, str] = {}
 
-    def _list(self) -> list[DriveFile]:
+    def _list(self) -> list[tuple[str, DriveFile]]:
+        """Return every file with the names of the folders above it, such as ``"A/B/"``."""
         if self._file_id is not None:
-            return [self._client.get_file(self._file_id)]
-        return self._client.list_folder(self._folder_id or "")
+            return [("", self._client.get_file(self._file_id))]
+        found: list[tuple[str, DriveFile]] = []
+        folders = [("", self._folder_id or "")]
+        seen = {self._folder_id}
+        while folders:
+            above, folder_id = folders.pop()
+            for file in self._client.list_folder(folder_id):
+                if file.mime_type != GOOGLE_FOLDER_MIME:
+                    found.append((above, file))
+                elif file.id not in seen:
+                    seen.add(file.id)
+                    folders.append((f"{above}{file.name.replace('/', '-')}/", file.id))
+        return found
 
     def _load(self) -> dict[str, DriveFile]:
         if self._files is None:
             files: dict[str, DriveFile] = {}
             # Sorted by id, so two files with one name keep their paths.
-            for file in sorted(self._list(), key=lambda f: f.id):
-                if file.mime_type == GOOGLE_FOLDER_MIME:
-                    continue
-                path = file.name
+            for above, file in sorted(self._list(), key=lambda item: item[1].id):
+                path = f"{above}{file.name}"
                 suffix = _SUFFIXES.get(file.mime_type, "")
                 if not path.lower().endswith(suffix):
                     path += suffix

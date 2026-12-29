@@ -41,8 +41,6 @@ export interface DriveItem {
   id: string
   name: string
   kind: 'folder' | 'file'
-  folder: string
-  parent_id: string | null
   readable: boolean
 }
 export interface SyncEnqueuedResponse {

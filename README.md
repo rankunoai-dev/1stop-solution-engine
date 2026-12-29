@@ -49,7 +49,7 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Sync: when the latest commit or the Drive folder has changed, only the new and changed files are downloaded, eight at a time; removed files leave the search; public repositories work without a token, private ones with `GITHUB_TOKEN` | Dec 2026 |
 | Secret scan of every document with gitleaks before it is stored; files with secrets go to quarantine; no scan, no sync | Dec 2026 |
 | Tool list import from a CSV upload, or from an Excel file or Google Sheet in Google Drive (the import from Drive is tested only with a stand-in) | Dec 2026 |
-| Sources page: two lists show every Drive folder and file and every GitHub repository that 1Stop can open; several can be ticked and added in one step | Dec 2026 |
+| Sources page: two lists show the top Drive folders and files and every GitHub repository that 1Stop can open; several can be ticked and added in one step, and a folder comes with its subfolders | Dec 2026 |
 | File types: Markdown, text, Word, PowerPoint, Excel, PDF with real text, and Google Docs, Sheets and Slides; up to 15 MB for Word, PowerPoint, Excel and PDF files and 1 MB for text and Markdown; scanned PDFs are not read | Dec 2026 |
 | Every stored section starts with a line that names its tool, document, type and heading | Dec 2026 |
 | Index document: the owner of a tool writes `1stop.md`, and the AI gets it with every question about that tool ([template](docs/INDEX_DOCUMENT_TEMPLATE.md)) | Dec 2026 |

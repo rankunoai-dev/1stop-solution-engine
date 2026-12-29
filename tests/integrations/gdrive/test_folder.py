@@ -55,7 +55,6 @@ def test_reads_docs_as_markdown_and_files_as_they_are(drive: GoogleDriveClient) 
         _item("d1", "Guide", _DOC, size="9999999"),
         _item("f1", "README.md", size="20"),
         _item("f2", "big.md", size="2000000"),
-        _item("f3", "Archive", "application/vnd.google-apps.folder"),
     )
     export = respx.get(f"{_FILES}/d1/export").respond(text="# Guide")
     respx.get(f"{_FILES}/f1").respond(text="# Read me")
@@ -147,3 +146,23 @@ def test_one_file_can_be_the_source(drive: GoogleDriveClient) -> None:
     assert provider.list_paths() == ["Notes.txt"]
     with pytest.raises(ValueError, match="either"):
         GDriveContentProvider(drive)
+
+
+def test_folders_inside_the_folder_are_read_too(drive: GoogleDriveClient) -> None:
+    folder = "application/vnd.google-apps.folder"
+    inside = {
+        _FOLDER_ID: [_item("a", "Guide.md"), _item("s1", "tool/1", folder)],
+        "s1": [_item("b", "Guide.md"), _item("s2", "more", folder)],
+        # A folder can be reached twice; it is read once.
+        "s2": [_item("c", "Notes", _DOC), _item("s1", "tool/1", folder)],
+    }
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        folder_id = request.url.params["q"].split("'")[1]
+        return httpx.Response(200, json={"files": inside[folder_id]})
+
+    route = respx.get(_FILES).mock(side_effect=answer)
+    provider = GDriveContentProvider(drive, _FOLDER_ID)
+    assert provider.list_paths() == ["Guide.md", "tool-1/Guide.md", "tool-1/more/Notes.md"]
+    assert provider.web_url("tool-1/Guide.md") == "https://drive.google.com/file/d/b/view"
+    assert route.call_count == 3

@@ -186,11 +186,10 @@ async def test_lists_of_github_and_drive(
         {"name": "acme/one", "branch": "main", "private": True}
     ]
     items = (await client.get("/api/v1/admin/drive/items")).json()
-    assert [(i["id"], i["folder"], i["readable"]) for i in items] == [
-        ("d1", "", True),
-        ("d2", "Docs", True),
-        ("f2", "", False),
-        ("f1", "Docs / Sub", True),
+    # "Sub" and "b.md" are inside "Docs", so they come with it and are not listed.
+    assert [(i["id"], i["kind"], i["readable"]) for i in items] == [
+        ("d1", "folder", True),
+        ("f2", "file", False),
     ]
 
     def refuse(_token: str) -> None:

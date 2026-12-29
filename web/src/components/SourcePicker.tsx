@@ -46,14 +46,9 @@ export function SourcePicker({ toolId, sources, onAdded }: Props) {
     let disabled: string | undefined
     if (added.has(item.id)) disabled = 'already added'
     else if (!item.readable) disabled = 'type not supported'
-    else if (item.kind === 'file' && item.parent_id !== null) {
-      if (pickedDrive.has(item.parent_id)) disabled = 'in a selected folder'
-      else if (added.has(item.parent_id)) disabled = 'in an added folder'
-    }
     return {
       id: item.id,
       label: item.kind === 'folder' ? `📁 ${item.name}` : item.name,
-      detail: item.folder,
       disabled,
     }
   })
@@ -114,7 +109,7 @@ export function SourcePicker({ toolId, sources, onAdded }: Props) {
         />
       </div>
       <p className="multi-select__note">
-        A Drive folder gives the files directly inside it. Tick its subfolders to add them too.
+        A Drive folder comes with everything inside it, also the files in its subfolders.
       </p>
       {error !== null && <p className="form-error">{error}</p>}
       <div>
