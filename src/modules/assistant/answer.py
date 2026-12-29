@@ -4,7 +4,7 @@ Ten-step pipeline:
   1-2  Emit status:searching
   3    Cache lookup → hit: stream cached, done
   4    Retrieve chunks; emit sources
-  5    Abstain if top score < threshold
+  5    Abstain if top score < threshold and the tool has no introduction
   6    Spend guard reserve
   7    Build LLM messages; emit status:answering
   8    Stream tokens; emit token + citation events as [n] markers appear
@@ -65,8 +65,14 @@ from src.modules.platform.tables import (
     t_spaces,
     t_tools,
 )
-from src.modules.retrieval.hybrid import RetrievalParams, hybrid_search
-from src.modules.retrieval.ranking import RankingWeights, ScoredChunk, doc_cap, rank_chunks
+from src.modules.retrieval.hybrid import RetrievalParams, hybrid_search, introduction_chunks
+from src.modules.retrieval.ranking import (
+    RankingWeights,
+    ScoredChunk,
+    add_introduction,
+    doc_cap,
+    rank_chunks,
+)
 
 __all__ = ["answer_stream"]
 
@@ -79,6 +85,7 @@ _logger = logging.getLogger(__name__)
 ABSTAIN_THRESHOLD: float = 0.005
 MIN_COSINE_SIMILARITY: float = 0.35
 MAX_CONTEXT_CHUNKS: int = 8
+INTRODUCTION_CHUNKS: int = 3
 MAX_HISTORY_TURNS: int = 3
 MAX_OUTPUT_TOKENS: int = 600
 TEMPERATURE: float = 0.2
@@ -511,7 +518,8 @@ async def answer_stream(
         2. Resolve ``space_id`` if not provided.
         3. Cache lookup — on hit, stream the cached answer and exit.
         4. Embed query, run hybrid search, rank chunks, emit ``SourcesEvent``.
-        5. Abstain if no chunks or top score < ``ABSTAIN_THRESHOLD``.
+        5. Abstain if no chunks score ``ABSTAIN_THRESHOLD`` and the tool has no
+           introduction (1stop.md or README).
         6. Reserve spend.
         7. Build messages, emit ``status:answering``.
         8. Stream tokens; detect and emit ``CitationEvent`` per ``[n]`` marker.
@@ -653,6 +661,14 @@ async def answer_stream(
             per_doc_cap=doc_cap(matches, scope_tool_id, MAX_CONTEXT_CHUNKS),
             top_k=MAX_CONTEXT_CHUNKS,
         )
+        if context_chunks and context_chunks[0].score < ABSTAIN_THRESHOLD:
+            context_chunks = []
+        if scope_tool_id is not None:
+            # The introduction can answer "what is this tool" when the search finds nothing.
+            introduction = await introduction_chunks(
+                conn, scope_tool_id, can_see_restricted=is_admin, limit=INTRODUCTION_CHUNKS
+            )
+            context_chunks = add_introduction(context_chunks, introduction)
 
         tool_ids = list({c.tool_id for c in context_chunks})
         tool_names = await _load_tool_names(conn, tool_ids)
@@ -671,7 +687,7 @@ async def answer_stream(
         yield encode_sse(SourcesEvent(items=source_items, conversation_id=conversation_id_str))
 
         # Step 5: abstain if no relevant results
-        if not context_chunks or context_chunks[0].score < ABSTAIN_THRESHOLD:
+        if not context_chunks:
             abstain_text = "I couldn't find this in the documentation."
             assistant_msg_id = await _persist_turn(
                 conn,

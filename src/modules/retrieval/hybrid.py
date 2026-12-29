@@ -16,10 +16,13 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from src.modules.ingestion.onestop_yaml import INDEX_DOCUMENT_RE
+
 __all__ = [
     "ChunkMatch",
     "RetrievalParams",
     "hybrid_search",
+    "introduction_chunks",
 ]
 
 
@@ -179,6 +182,31 @@ ORDER BY rrf.rrf_score DESC
 """
 
 
+# The first chunks of 1stop.md, or of the README when the tool has no 1stop.md.
+# Ordered by chunk first, so two repositories of one tool both get a turn.
+_INTRODUCTION_SQL = """\
+WITH intro AS (
+  SELECT d.*, lower(d.path) ~ :index_re AS is_index
+  FROM onestop.documents d
+  WHERE d.tool_id = CAST(:tool_id AS uuid)
+    AND NOT d.is_deleted
+    AND (lower(d.path) ~ :index_re OR lower(d.path) ~ '^readme(\\.[a-z]+)?$')
+    AND (NOT d.restricted OR :can_see_restricted)
+)
+SELECT
+  c.id AS chunk_id, 0.0 AS rrf_score, c.tool_id, c.document_version_id, c.ordinal,
+  c.heading_path, c.text, c.token_count, c.doc_type, c.doc_date, c.authoritative,
+  c.restricted, i.id AS document_id, i.path, i.title, i.adr_status, i.url
+FROM intro i
+JOIN onestop.chunks c ON c.document_version_id = i.current_version_id
+WHERE c.is_active
+  AND (NOT c.restricted OR :can_see_restricted)
+  AND (i.is_index OR NOT EXISTS (SELECT 1 FROM intro WHERE is_index))
+ORDER BY c.ordinal, i.path, c.id
+LIMIT :limit
+"""
+
+
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
@@ -235,3 +263,19 @@ async def hybrid_search(conn: AsyncConnection, params: RetrievalParams) -> list[
     result = await conn.execute(sa.text(_HYBRID_SQL), bind)
     rows = result.mappings().fetchall()
     return [_row_to_chunk_match(dict(row)) for row in rows]
+
+
+async def introduction_chunks(
+    conn: AsyncConnection, tool_id: uuid.UUID, *, can_see_restricted: bool, limit: int
+) -> list[ChunkMatch]:
+    """Return the start of the tool's index document, or of its README without one."""
+    result = await conn.execute(
+        sa.text(_INTRODUCTION_SQL),
+        {
+            "tool_id": str(tool_id),
+            "index_re": INDEX_DOCUMENT_RE,
+            "can_see_restricted": can_see_restricted,
+            "limit": limit,
+        },
+    )
+    return [_row_to_chunk_match(dict(row)) for row in result.mappings().fetchall()]

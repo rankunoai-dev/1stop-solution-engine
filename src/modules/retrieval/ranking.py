@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date
 
 from src.modules.ingestion.doc_types import AdrStatus, DocType
@@ -17,6 +17,7 @@ from src.modules.retrieval.hybrid import ChunkMatch
 __all__ = [
     "RankingWeights",
     "ScoredChunk",
+    "add_introduction",
     "doc_cap",
     "rank_chunks",
 ]
@@ -126,6 +127,13 @@ def _score(
     return s
 
 
+def _scored(match: ChunkMatch, score: float) -> ScoredChunk:
+    """Return *match* with its final score."""
+    values = {f.name: getattr(match, f.name) for f in fields(ScoredChunk) if f.name != "score"}
+    values["heading_path"] = list(match.heading_path)
+    return ScoredChunk(score=score, **values)
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -180,26 +188,14 @@ def rank_chunks(
         if doc_counts[m.document_id] >= per_doc_cap:
             continue
         doc_counts[m.document_id] += 1
-        result.append(
-            ScoredChunk(
-                chunk_id=m.chunk_id,
-                score=s,
-                tool_id=m.tool_id,
-                document_id=m.document_id,
-                document_version_id=m.document_version_id,
-                ordinal=m.ordinal,
-                heading_path=list(m.heading_path),
-                text=m.text,
-                token_count=m.token_count,
-                doc_type=m.doc_type,
-                doc_date=m.doc_date,
-                authoritative=m.authoritative,
-                restricted=m.restricted,
-                path=m.path,
-                title=m.title,
-                url=m.url,
-                adr_status=m.adr_status,
-            )
-        )
+        result.append(_scored(m, s))
 
     return result
+
+
+def add_introduction(
+    ranked: list[ScoredChunk], introduction: list[ChunkMatch]
+) -> list[ScoredChunk]:
+    """Return *ranked* followed by the introduction chunks that it does not have yet."""
+    found = {chunk.chunk_id for chunk in ranked}
+    return ranked + [_scored(m, 0.0) for m in introduction if m.chunk_id not in found]

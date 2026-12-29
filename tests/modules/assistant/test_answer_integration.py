@@ -11,6 +11,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from decimal import Decimal
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
@@ -20,6 +21,7 @@ from src.integrations.llm.base import Delta, Usage
 from src.modules.assistant import answer
 from src.modules.platform.feedback_digest import _adjust_chunk_scores, _invalidate_caches
 from src.modules.platform.settings import OneStopSettings
+from src.modules.retrieval.hybrid import introduction_chunks
 
 pytestmark = pytest.mark.integration
 
@@ -132,13 +134,15 @@ class _World:
             e=json.dumps(_VECTOR),
         )
 
-    async def ask(self, question: str, *, is_admin: bool = False) -> list[dict[str, Any]]:
+    async def ask(
+        self, question: str, *, is_admin: bool = False, tool: uuid.UUID | None = None
+    ) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
         async for raw in answer.answer_stream(
             self.conn,
             question,
             None,
-            None,
+            tool,
             self.user,
             self.space,
             settings=self.settings,
@@ -267,3 +271,79 @@ async def test_closing_the_page_keeps_the_estimated_spend(world: _World) -> None
         u=world.user,
     )
     assert [float(r[0]) for r in rows] == [0.02]
+
+
+async def _add_document(world: _World, path: str, text: str, *, restricted: bool = False) -> None:
+    """Add a document that the search cannot find: its vector is the opposite."""
+    doc, ver = uuid.uuid4(), uuid.uuid4()
+    await world.sql(
+        "INSERT INTO onestop.documents"
+        " (id, source_id, space_id, tool_id, path, title, doc_type, restricted)"
+        " SELECT :i, id, space_id, tool_id, :p, :p, 'guide', :r"
+        " FROM onestop.sources WHERE tool_id = :t",
+        i=doc,
+        p=path,
+        r=restricted,
+        t=world.tool,
+    )
+    await world.sql(
+        "INSERT INTO onestop.document_versions"
+        " (id, document_id, revision, content_hash, raw_content, byte_size)"
+        " VALUES (:i, :d, 'r1', 'h', 'x', 1)",
+        i=ver,
+        d=doc,
+    )
+    await world.sql(
+        "UPDATE onestop.documents SET current_version_id = :v WHERE id = :d", v=ver, d=doc
+    )
+    await world.sql(
+        "INSERT INTO onestop.chunks (document_version_id, space_id, tool_id, ordinal,"
+        " text, token_count, doc_type, restricted, embedding, embedding_model)"
+        " VALUES (:v, :s, :t, 0, :x, 6, 'guide', :r, CAST(:e AS vector), 'stub')",
+        v=ver,
+        s=world.space,
+        t=world.tool,
+        x=text,
+        r=restricted,
+        e=json.dumps([-1.0] + [0.0] * 383),
+    )
+
+
+async def _introduction(world: _World, *, admin: bool = False) -> list[str]:
+    chunks = await introduction_chunks(world.conn, world.tool, can_see_restricted=admin, limit=3)
+    return [c.path for c in chunks]
+
+
+async def test_index_document_is_used_before_the_readme(world: _World) -> None:
+    await world.seed(restricted=False)
+    assert await _introduction(world) == []
+    await _add_document(world, "docs/README.md", "Not at the top.")
+    await _add_document(world, "README.md", "About.")
+    assert await _introduction(world) == ["README.md"]
+    await _add_document(world, "1stop.md", "Main entry.", restricted=True)
+    assert await _introduction(world) == ["README.md"]
+    assert await _introduction(world, admin=True) == ["1stop.md"]
+
+
+async def test_introduction_answers_when_the_search_finds_nothing(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.seed(restricted=False)
+    await _add_document(world, "1stop.md", "Main entry.")
+    monkeypatch.setattr(answer, "hybrid_search", AsyncMock(return_value=[]))
+    events = await world.ask("wat iz dis?", tool=world.tool)
+    sources = next(e for e in events if e["type"] == "sources")
+    assert [i["path"] for i in sources["items"]] == ["1stop.md"]
+    assert _Provider.calls == 1
+
+    # Without a chosen tool there is no introduction to give.
+    await world.ask("wat iz dis?")
+    assert _Provider.calls == 1
+
+
+async def test_introduction_follows_the_found_chunks(world: _World) -> None:
+    await world.seed(restricted=False)
+    await _add_document(world, "1stop.md", "Main entry.")
+    events = await world.ask("When does the payroll key rotate?", tool=world.tool)
+    sources = next(e for e in events if e["type"] == "sources")
+    assert [i["path"] for i in sources["items"]] == ["pay.md", "1stop.md"]

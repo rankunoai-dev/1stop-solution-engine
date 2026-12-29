@@ -161,3 +161,12 @@ class TestGlobEdgeCases:
 )
 def test_default_file_types(path: str, indexed: bool) -> None:
     assert OneStopYaml().should_index(path) is indexed
+
+
+def test_index_document_needs_no_include_pattern() -> None:
+    cfg = OneStopYaml(include=["docs/**"], exclude=[])
+    assert cfg.should_index("1stop.md")
+    assert cfg.should_index("1Stop.docx")
+    assert not cfg.should_index("sub/1stop.md")
+    assert not cfg.should_index("1stop.yaml")
+    assert not OneStopYaml(exclude=["1stop.md"]).should_index("1stop.md")

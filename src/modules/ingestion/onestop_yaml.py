@@ -13,6 +13,7 @@ handles ``**`` (zero or more directory components) as well as the standard
 from __future__ import annotations
 
 import fnmatch
+import re
 from typing import Self
 
 import yaml
@@ -20,7 +21,10 @@ from pydantic import Field, ValidationError
 
 from src.core.schemas import StrictModel
 
-__all__ = ["OneStopYaml", "ParseError"]
+__all__ = ["INDEX_DOCUMENT_RE", "OneStopYaml", "ParseError", "is_index_document"]
+
+# Also used in SQL, so keep to what Python and Postgres both understand.
+INDEX_DOCUMENT_RE = r"^1stop\.(md|rst|txt|docx|pptx|pdf|xlsx)$"
 
 
 class ParseError(Exception):
@@ -81,8 +85,11 @@ class OneStopYaml(StrictModel):
 
         A path is ingested when it matches at least one ``include`` pattern and
         does *not* match any ``exclude`` pattern.  Exclusion takes precedence.
+        The index document needs no ``include`` pattern.
         """
-        return not self.is_excluded(path) and any(_match_glob(path, pat) for pat in self.include)
+        if self.is_excluded(path):
+            return False
+        return is_index_document(path) or any(_match_glob(path, pat) for pat in self.include)
 
     def is_excluded(self, path: str) -> bool:
         """Return True if *path* matches an ``exclude`` glob pattern."""
@@ -95,6 +102,11 @@ class OneStopYaml(StrictModel):
     def is_restricted(self, path: str) -> bool:
         """Return True if *path* matches a ``restricted`` glob pattern."""
         return any(_match_glob(path, pat) for pat in self.restricted)
+
+
+def is_index_document(path: str) -> bool:
+    """Return True for ``1stop.md`` at the top: the owner's introduction to the tool."""
+    return re.fullmatch(INDEX_DOCUMENT_RE, path.lower()) is not None
 
 
 # ---------------------------------------------------------------------------
