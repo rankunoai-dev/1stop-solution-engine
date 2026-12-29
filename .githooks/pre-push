@@ -1,0 +1,20 @@
+#!/bin/sh
+# Local pre-push gate. Server-side branch protection on GitHub is the real enforcement:
+# this hook only catches mistakes early, and `git push --no-verify` can skip it.
+
+protected_ref="refs/heads/main"
+
+while read local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "$protected_ref" ]; then
+    echo "Blocked: direct pushes to main are not allowed."
+    echo "Push a branch (for example feat/<slice>) and open a pull request."
+    exit 1
+  fi
+done
+
+echo "Running scripts/verify.ps1 before push..."
+if ! powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1; then
+  echo "verify.ps1 failed. Push aborted."
+  exit 1
+fi
+exit 0

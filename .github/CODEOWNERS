@@ -1,0 +1,13 @@
+# Every pull request needs an approval from a code owner (see branch protection).
+# Governance, security-sensitive and shared-core paths are owner-only.
+
+*                                      @rankunoai-dev
+/.github/                              @rankunoai-dev
+/.githooks/                            @rankunoai-dev
+/scripts/                              @rankunoai-dev
+/src/core/                             @rankunoai-dev
+/src/modules/api/deps.py               @rankunoai-dev
+/src/modules/platform/auth.py          @rankunoai-dev
+/migrations/                           @rankunoai-dev
+/docs/adr/                             @rankunoai-dev
+/docs/investigation/DECISION_LOG.md    @rankunoai-dev

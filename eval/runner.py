@@ -137,22 +137,12 @@ async def seed_corpus(conn: AsyncConnection) -> tuple[uuid.UUID, dict[str, uuid.
 
         src_id = uuid.uuid4()
         await conn.execute(
-            sa.insert(t_sources).values(id=src_id, space_id=space_id, tool_id=tid, kind="eval")
+            sa.insert(t_sources).values(id=src_id, space_id=space_id, tool_id=tid, kind="manual")
         )
 
         for doc in [d for d in DOCUMENTS if d.tool_slug == tool.slug]:
             doc_id = uuid.uuid4()
             ver_id = uuid.uuid4()
-            await conn.execute(
-                sa.insert(t_document_versions).values(
-                    id=ver_id,
-                    document_id=doc_id,
-                    revision="eval-v1",
-                    content_hash=f"eval-{doc.path}",
-                    raw_content=doc.content,
-                    byte_size=len(doc.content.encode()),
-                )
-            )
             await conn.execute(
                 sa.insert(t_documents).values(
                     id=doc_id,
@@ -164,8 +154,22 @@ async def seed_corpus(conn: AsyncConnection) -> tuple[uuid.UUID, dict[str, uuid.
                     doc_type=doc.doc_type,
                     authoritative=doc.authoritative,
                     restricted=doc.restricted,
-                    current_version_id=ver_id,
                 )
+            )
+            await conn.execute(
+                sa.insert(t_document_versions).values(
+                    id=ver_id,
+                    document_id=doc_id,
+                    revision="eval-v1",
+                    content_hash=f"eval-{doc.path}",
+                    raw_content=doc.content,
+                    byte_size=len(doc.content.encode()),
+                )
+            )
+            await conn.execute(
+                sa.update(t_documents)
+                .where(t_documents.c.id == doc_id)
+                .values(current_version_id=ver_id)
             )
             await conn.execute(
                 sa.insert(t_chunks).values(
