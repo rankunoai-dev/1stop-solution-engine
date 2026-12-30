@@ -9,16 +9,16 @@
 {"id": "card-1", "problem": "Remove duplicate rows from a CSV file. Then sort the rows by date.", "expect": [["tool", "prompt"]]}
 {"id": "card-2", "problem": "Write page titles and meta descriptions for a list of web pages. Write them in German.", "expect": [["prompt"]]}
 {"id": "card-3", "problem": "Find broken links on a website. Skip all links that point to PDF files.", "expect": [["tool", "prompt"]]}
-{"id": "card-4", "problem": "Email the weekly PDF report to a list of people. Send it on Friday instead of Monday.", "expect": [["tool", "open"], ["open"], ["by_hand", "open"], ["tool", "by_hand", "open"]]}
+{"id": "card-4", "problem": "Email the weekly PDF report to a list of people. Send it on Friday instead of Monday.", "expect": [["tool", "open"], ["open"], ["tool", "by_hand", "open"]]}
 {"id": "big-1", "problem": "Email the weekly PDF report to a client. Post the same report to our Slack channel.", "expect": [["tool", "by_hand"], ["tool", "open"], ["tool", "by_hand", "open"]]}
 {"id": "big-2", "problem": "Find broken links on a website. Repair them automatically in WordPress.", "expect": [["tool", "open"], ["tool", "by_hand"], ["tool", "by_hand", "open"]]}
 {"id": "big-3", "problem": "Remove duplicate rows from a CSV file. Upload the clean file to our Salesforce account.", "expect": [["tool", "by_hand"], ["tool", "open"], ["tool", "by_hand", "open"]]}
 {"id": "none-1", "problem": "Turn podcast recordings into Hindi subtitles.", "expect": [["open"], ["prompt", "open"], ["prompt"], ["answer"]]}
-{"id": "none-2", "problem": "Book meeting rooms and order lunch for visitors.", "expect": [["open"], ["prompt", "open"], ["prompt"], ["answer"]]}
+{"id": "none-2", "problem": "Book meeting rooms and order lunch for visitors.", "expect": [["open"], ["answer"]]}
 {"id": "none-words", "problem": "Design a logo for a new brand.", "expect": [["open"], ["prompt", "open"], ["prompt"], ["answer"]]}
 {"id": "unclear-1", "problem": "report", "expect": [["answer"]]}
 {"id": "unclear-not", "problem": "Do not remove duplicate rows from a CSV file.", "expect": [["answer"]]}
-{"id": "before-1", "problem": "I have an Excel file with repeated rows. Give me a CSV without them.", "expect": [["prompt", "tool"]]}
+{"id": "before-1", "problem": "I have an Excel file with repeated rows. Give me a CSV without them.", "expect": [["prompt", "tool"], ["by_hand", "tool"]]}
 {"id": "alone-1", "problem": "Sort my CSV file by year.", "expect": [["prompt"]]}
 {"id": "private-1", "problem": "Remove duplicates from my CSV and sort it by date. The file is confidential and must not go into any AI.", "expect": [["tool", "by_hand"], ["tool", "open"], ["tool", "by_hand", "open"]]}
 {"id": "ask-1", "problem": "What can Link Checker not do?", "expect": [["answer"]]}

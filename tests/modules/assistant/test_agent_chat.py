@@ -99,25 +99,29 @@ def _types(events: list[dict[str, Any]]) -> list[str]:
 async def test_the_agent_looks_reads_and_plans(world: _World) -> None:
     llm = ScriptedLLM(agent=[FIND, READ, PLAN])
     events = await world.ask(llm)
-    assert _types(events) == ["status", "status", "step", "step", "plan", "token", "done"]
-    assert [e["text"] for e in events if e["type"] == "step"] == [FIND["say"], READ["say"]]
-    [step] = events[4]["plan"]["steps"]
+    assert _types(events) == ["status", "status", "step", "step", "step", "plan", "token", "done"]
+    assert [e["text"] for e in events if e["type"] == "step"][:2] == [FIND["say"], READ["say"]]
+    [step] = events[5]["plan"]["steps"]
     assert step["link"] == "https://example.com/tools/csv-cleaner"
     assert "- CSV Cleaner: Tidies a CSV file" in llm.asked[1][1]
     assert "It does not sort rows" in llm.asked[2][1], "the agent must see the limits"
 
     [message] = await world.saved()
     assert message["details"]["plan"]["goal"] == "A clean file"
-    assert [a["kind"] for a in message["details"]["activity"]] == ["find_tools", "read_tool"]
+    assert [a["kind"] for a in message["details"]["activity"]] == [
+        "find_tools",
+        "read_tool",
+        "review",
+    ]
     calls = (await world.conn.execute(sa.select(t_llm_calls))).mappings().all()
-    assert len(calls) == 3
+    assert len(calls) == 4, "three actions and one review"
     assert {str(c["conversation_id"]) for c in calls} == {events[-1]["conversation_id"]}
     assert not is_answering(uuid.UUID(events[-1]["conversation_id"]))
 
 
 async def test_the_agent_decides_the_order(world: _World) -> None:
     """The same code runs a turn with no search, and one that starts with the documents."""
-    assert _types(await world.ask(ScriptedLLM(agent=[HELLO])))[2:] == ["token", "done"]
+    assert _types(await world.ask(ScriptedLLM(agent=[HELLO])))[2:] == ["step", "token", "done"]
     events = await world.ask(ScriptedLLM(agent=[SEARCH, READ, FIND, ASK]))
     assert [e["kind"] for e in events if e["type"] == "step"] == [
         "search_docs",
@@ -130,7 +134,12 @@ async def test_the_agent_decides_the_order(world: _World) -> None:
 async def test_a_wrong_plan_goes_back_to_the_agent(world: _World) -> None:
     llm = ScriptedLLM(agent=[WRONG, READ, WRONG, "no json", PLAN])
     events = await world.ask(llm)
-    assert [e["kind"] for e in events if e["type"] == "step"] == ["check", "read_tool", "check"]
+    assert [e["kind"] for e in events if e["type"] == "step"] == [
+        "check",
+        "read_tool",
+        "check",
+        "review",
+    ]
     assert "Look for a tool before" in llm.asked[1][1]
     assert "not an exact quote" in llm.asked[3][1]
     assert "no JSON object" in llm.asked[4][1]
@@ -233,3 +242,38 @@ async def test_text_from_a_document_cannot_close_its_block(world: _World) -> Non
     llm = ScriptedLLM(agent=[FIND, ASK])
     await world.ask(llm)
     assert llm.asked[1][1].count("</result>") == 1
+
+
+MADE_UP = {"problems": [{"quote": "Upload your CSV file", "problem": "There is no upload."}]}
+
+
+async def test_the_reviewer_sends_a_mistake_back(world: _World) -> None:
+    llm = ScriptedLLM(agent=[READ, PLAN, PLAN], reviewer=[MADE_UP, {"problems": []}])
+    events = await world.ask(llm)
+    assert llm.roles == ["agent", "agent", "reviewer", "agent", "reviewer"]
+    assert "There is no upload." in llm.asked[3][1]
+    seen = llm.asked[2][1]
+    assert "Clean my CSV" in seen
+    assert "It does not sort rows" in seen, "the reviewer reads the same documents"
+    assert '"title": "Remove the duplicates"' in seen
+    assert next(e["plan"] for e in events if e["type"] == "plan")["doubts"] == []
+
+
+async def test_what_stays_wrong_is_shown_to_the_user(world: _World) -> None:
+    llm = ScriptedLLM(agent=[READ, PLAN, PLAN], reviewer=[MADE_UP, MADE_UP])
+    events = await world.ask(llm)
+    assert next(e["plan"] for e in events if e["type"] == "plan")["doubts"] == [
+        "There is no upload."
+    ]
+
+
+async def test_a_remark_about_words_that_are_not_there_is_dropped(world: _World) -> None:
+    wrong = {"problems": [{"quote": "Delete the database", "problem": "Dangerous."}]}
+    events = await world.ask(ScriptedLLM(agent=[READ, PLAN], reviewer=[wrong]))
+    assert next(e["plan"] for e in events if e["type"] == "plan")["doubts"] == []
+
+
+async def test_a_broken_review_is_told_to_the_user(world: _World) -> None:
+    llm = ScriptedLLM(agent=[HELLO, HELLO], reviewer=["no json", "no json"])
+    events = await world.ask(llm)
+    assert "review of this result did not work" in events[-2]["text"]

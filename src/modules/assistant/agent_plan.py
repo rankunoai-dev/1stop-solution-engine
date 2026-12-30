@@ -24,6 +24,7 @@ __all__ = [
     "PlanStep",
     "PlanView",
     "StepKind",
+    "plain_words",
     "plan_problems",
     "plan_text",
     "plan_view",
@@ -42,13 +43,21 @@ FIXED_RULES = (
 )
 
 _PLACEHOLDER_RE = re.compile(
-    r"\bTODO\b|\bTBD\b|\{\{|[\[<](?:insert|your|fill|placeholder)\b[^\]>]*[\]>]", re.IGNORECASE
+    r"\bTODO\b|\bTBD\b|\{\{|[\[<](?:insert|paste|add|enter|your|fill|placeholder)\b[^\]>]*[\]>]",
+    re.IGNORECASE,
 )
 _URL_RE = re.compile(r"https?://[^\s)>\]`\"']+")
 # The tools are deployed, so a user never needs a terminal.
 _COMMAND_RE = re.compile(
     r"\b(?:pip|npm|uv|yarn) (?:install|add)\b|\bgit clone\b|\bdocker (?:run|compose|build)\b"
     r"|\b(?:python3?|node|bash) \S+\.\w+|\bterminal\b|\bcommand line\b",
+    re.IGNORECASE,
+)
+
+# Settings files belong to the maintainer.  Data files such as .json or .csv are fine.
+_SETTINGS_RE = re.compile(
+    r"[\w./-]*\.(?:ya?ml|toml|ini|cfg|conf|env)\b|\bconfig\.\w+|\b(?:config|configuration|settings)"
+    r" files?\b|\bsource code\b",
     re.IGNORECASE,
 )
 
@@ -83,12 +92,20 @@ class OpenPart(StrictModel):
     request: Long = ""
 
 
+class LeftOut(StrictModel):
+    """A tool that the agent has read but does not use."""
+
+    tool: Needed
+    why: Needed
+
+
 class Plan(StrictModel):
     """The whole plan as the agent writes it."""
 
     goal: Needed
     steps: list[PlanStep] = Field(default_factory=list, max_length=8)
     open: list[OpenPart] = Field(default_factory=list, max_length=8)
+    left_out: list[LeftOut] = Field(default_factory=list, max_length=8)
 
 
 class StepView(PlanStep):
@@ -113,6 +130,8 @@ class PlanView(StrictModel):
     steps: list[StepView]
     open: list[OpenView]
     uses_tools: bool
+    doubts: list[str] = Field(default_factory=list)
+    """What the reviewer still finds wrong."""
 
 
 class KnownTool:
@@ -144,7 +163,7 @@ def _card_lines(facts: ToolFacts) -> list[str]:
     return [card.problem, card.inputs, card.outputs, card.how_to_run, *card.capabilities]
 
 
-def _plain(text: str) -> str:
+def plain_words(text: str) -> str:
     """Return *text* without layout, so a quote is found across line breaks and marks."""
     return " ".join(re.sub(r"[`*_#|>\"“”]|(?:^|\s)-\s", " ", text).lower().split()).strip(" .,;:")
 
@@ -163,6 +182,20 @@ def plan_problems(plan: Plan, request: str, tools: dict[str, KnownTool]) -> list
     problems = []
     for number, step in enumerate(plan.steps, start=1):
         problems += [f"Step {number}: {p}" for p in _step_problems(step, known, tools)]
+        found = _SETTINGS_RE.search(f"{step.do}\n{step.attach}")
+        if found and found.group().lower() not in request.lower():
+            problems.append(
+                f"Step {number}: users never change a tool's files ('{found.group()}'). If the user"
+                " wants something that is set there, put it in 'open' with a request to the"
+                " maintainer. Otherwise just take it out."
+            )
+    used = {name.lower() for name in [s.tool for s in plan.steps] + [p.tool for p in plan.open]}
+    explained = {left.tool.lower() for left in plan.left_out}
+    problems += [
+        f"You read {tool.facts.name} but do not use it. Use it, or say why not in 'left_out'."
+        for name, tool in tools.items()
+        if name not in used | explained
+    ]
     for part in plan.open:
         if part.tool and part.tool.lower() not in tools:
             problems.append(f"Open part '{part.need}': read the tool '{part.tool}' first.")
@@ -203,11 +236,14 @@ def _tool_problems(step: PlanStep, tool: KnownTool | None) -> list[str]:
             f"{step.tool} is not a Claude skill. Leave 'tool' empty here, and give the tool its"
             " own step if it is needed."
         ]
-    quote = _plain(step.evidence)
-    if not quote or quote not in _plain(tool.text):
+    quote = plain_words(step.evidence)
+    examples = "; ".join(tool.facts.card.capabilities[:4])
+    if not quote or quote not in plain_words(tool.text):
         return [
-            f"the evidence is not an exact quote from the text of {step.tool}. Quote it word for"
-            " word, or do not use the tool for this."
+            f"the evidence '{step.evidence[:120]}' is not an exact quote from the text of"
+            f" {step.tool}. Copy one short piece word for word, without joining several"
+            f" (its card says: {examples or 'nothing about this'}). Leave the tool out only if"
+            " no text shows that it does this."
         ]
     return []
 
@@ -223,7 +259,7 @@ def _text_problems(written: str, known: str) -> list[str]:
     return problems
 
 
-def plan_view(plan: Plan, tools: dict[str, KnownTool]) -> PlanView:
+def plan_view(plan: Plan, tools: dict[str, KnownTool], doubts: list[str] | None = None) -> PlanView:
     """Add links, contacts and the fixed prompt rules to a plan that has been checked."""
     steps = []
     for step in plan.steps:
@@ -240,7 +276,13 @@ def plan_view(plan: Plan, tools: dict[str, KnownTool]) -> PlanView:
     for part in plan.open:
         contact = tools[part.tool.lower()].facts.maintainer_email if part.tool else None
         parts.append(OpenView(**part.model_dump(), contact=contact))
-    return PlanView(goal=plan.goal, steps=steps, open=parts, uses_tools=any(s.tool for s in steps))
+    return PlanView(
+        goal=plan.goal,
+        steps=steps,
+        open=parts,
+        uses_tools=any(s.tool for s in steps),
+        doubts=doubts or [],
+    )
 
 
 def plan_text(plan: PlanView) -> str:
@@ -255,4 +297,5 @@ def plan_text(plan: PlanView) -> str:
         if step.prompt:
             lines.append(f"   Prompt: {step.prompt}")
     lines += [f"Still open: {part.need}. {part.why}" for part in plan.open]
+    lines += [f"Please check: {doubt}" for doubt in plan.doubts]
     return "\n".join(lines)

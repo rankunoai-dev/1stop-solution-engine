@@ -22,6 +22,7 @@ from src.core.schemas import StrictModel
 from src.integrations.llm.base import Message
 from src.modules.assistant.agent_plan import KnownTool, Plan, PlanView, plan_problems, plan_view
 from src.modules.assistant.citations import parse_citation_labels, renumber_citations
+from src.modules.assistant.reviewer import review
 from src.modules.assistant.structured_call import (
     BadReplyError,
     Connect,
@@ -38,6 +39,7 @@ from src.modules.retrieval.tool_search import QueryEmbedder, find_tools
 __all__ = ["MAX_ACTIONS", "Activity", "Agent", "AgentResult", "AgentStuckError"]
 
 MAX_ACTIONS = 10
+_MAX_REVIEWS = 2
 _MAX_TOKENS = 2500
 _SEARCH_SECTIONS = 6
 _MIN_SIMILARITY = 0.35
@@ -135,6 +137,7 @@ class Agent:
         self._tools: dict[str, KnownTool] = {}
         self._sections: list[Section] = []
         self._done: set[str] = set()
+        self._seen: list[str] = []
 
     async def run(
         self, request: str, earlier: list[Message]
@@ -150,10 +153,12 @@ class Agent:
             CapExceededError: A spend cap or the kill switch stops the agent.
             IntegrationError: The AI provider failed.
         """
+        start = await self._start(request, earlier)
         messages = [
             Message(role="system", content=load_prompt("agent_v1.md")),
-            Message(role="user", content=await self._start(request, earlier)),
+            Message(role="user", content=start),
         ]
+        reviews = 0
         said = "\n".join([*(m.content for m in earlier if m.role == "user"), request])
         for number in range(1, MAX_ACTIONS + 1):
             if number == MAX_ACTIONS:
@@ -169,8 +174,16 @@ class Agent:
 
             if action.action in (ActionKind.ASK_USER, ActionKind.ANSWER, ActionKind.PLAN):
                 problems = self._refuse(action, said)
+                if not problems and action.action is not ActionKind.ASK_USER:
+                    yield Activity("review", "Checking the result against the documents.")
+                    reviews += 1
+                    problems = await review(self._llm, start, self._seen, _to_check(action))
+                    # The user sees what is still wrong after the last review.
+                    if problems and (reviews == _MAX_REVIEWS or number == MAX_ACTIONS):
+                        yield self._finish(action, problems)
+                        return
                 if not problems:
-                    yield self._finish(action)
+                    yield self._finish(action, [])
                     return
                 yield Activity("check", "A check found a mistake in my answer. I am fixing it.")
                 listed = "\n".join(f"- {p}" for p in problems)
@@ -178,7 +191,8 @@ class Agent:
                 continue
 
             yield Activity(action.action, action.say or "Looking further.")
-            messages.append(Message(role="user", content=await self._act(action)))
+            self._seen.append(await self._act(action))
+            messages.append(Message(role="user", content=self._seen[-1]))
         raise AgentStuckError
 
     async def _start(self, request: str, earlier: list[Message]) -> str:
@@ -349,20 +363,26 @@ class Agent:
     def _cited(self, text: str) -> list[int]:
         return [n for n in parse_citation_labels(text) if 1 <= n <= len(self._sections)]
 
-    def _finish(self, action: Action) -> AgentResult:
+    def _finish(self, action: Action, doubts: list[str]) -> AgentResult:
         if action.action is ActionKind.PLAN and action.plan is not None:
-            return AgentResult("plan", plan=plan_view(action.plan, self._tools))
+            return AgentResult("plan", plan=plan_view(action.plan, self._tools, doubts))
         if action.action is ActionKind.ASK_USER:
             return AgentResult("ask_user", action.text)
         labels = self._cited(action.text)
         # The user sees [1], [2], [3], not the numbers of everything that was read.
         new_labels = {old: n for n, old in enumerate(labels, start=1)}
+        text = renumber_citations(action.text, new_labels)
         return AgentResult(
             "answer",
-            renumber_citations(action.text, new_labels),
+            "\n\n".join([text, *(f"Please check: {doubt}" for doubt in doubts)]),
             abstained=action.basis == "not_found",
             cited=[self._sections[n - 1] for n in labels],
         )
+
+
+def _to_check(action: Action) -> str:
+    """Return what the reviewer reads: the plan as data, or the answer as text."""
+    return action.plan.model_dump_json(indent=1) if action.plan is not None else action.text
 
 
 def _add(messages: list[Message], text: str) -> None:

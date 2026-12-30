@@ -105,6 +105,14 @@ export function PlanCard({ plan }: { plan: Plan }) {
       {plan.open.map((part, i) => (
         <OpenItem key={i} part={part} />
       ))}
+      {(plan.doubts ?? []).length > 0 && (
+        <div className="plan__open">
+          <strong>Please check this before you start</strong>
+          {(plan.doubts ?? []).map((doubt) => (
+            <p key={doubt}>{doubt}</p>
+          ))}
+        </div>
+      )}
       {attaches && (
         <p className="plan__note">
           Before you attach a file, check that it may be shared with Claude.

@@ -36,7 +36,9 @@ _TEMPERATURE = 0.0
 # A busy AI is asked again after a pause, so the user waits a little instead of starting over.
 _MAX_WAIT_SECONDS = 90.0
 _DEFAULT_WAIT_SECONDS = 10.0
-_TAG_RE = re.compile(r"<(?=\s*/?\s*(?:request|earlier|tool|doc|result|rejected)\b)", re.IGNORECASE)
+_TAG_RE = re.compile(
+    r"<(?=\s*/?\s*(?:request|earlier|tool|doc|result|rejected|to_check)\b)", re.IGNORECASE
+)
 
 ReplyT = TypeVar("ReplyT", bound=BaseModel)
 

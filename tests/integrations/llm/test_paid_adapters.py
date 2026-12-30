@@ -11,7 +11,8 @@ import pytest
 import respx
 from pydantic import SecretStr
 
-from src.core.errors import ConfigurationError, IntegrationError
+from src.core.errors import ConfigurationError, IntegrationError, ProviderBusyError
+from src.integrations.llm import gemini_adapter
 from src.integrations.llm.anthropic_adapter import ANTHROPIC_BASE_URL, AnthropicAdapter
 from src.integrations.llm.base import LLMProvider, Message
 from src.integrations.llm.gemini_adapter import GEMINI_BASE_URL, GeminiAdapter
@@ -178,3 +179,51 @@ class TestApiErrors:
             with pytest.raises(IntegrationError, match=expected):
                 async for _ in adapter.stream([Message(role="user", content="hi")]):
                     pass
+
+
+class TestGeminiKeys:
+    """Several keys in GEMINI_API_KEY."""
+
+    @pytest.fixture(autouse=True)
+    def _rested(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(gemini_adapter, "_resting", {})
+
+    @staticmethod
+    async def _ask(keys: str) -> str:
+        adapter = GeminiAdapter(api_key=keys, model="gemini-3.5-flash-lite")
+        return "".join([d.text async for d in adapter.stream([Message(role="user", content="hi")])])
+
+    @staticmethod
+    def _gemini(answers: dict[str, httpx.Response]) -> respx.Route:
+        return respx.post(url__startswith=GEMINI_BASE_URL).mock(
+            side_effect=lambda request: answers[request.headers["x-goog-api-key"]]
+        )
+
+    @respx.mock
+    @pytest.mark.parametrize("status", [429, 403])
+    async def test_the_next_key_takes_over_and_the_first_one_rests(self, status: int) -> None:
+        chunk = json.dumps({"candidates": [{"content": {"parts": [{"text": "Hi"}]}}]})
+        ok = httpx.Response(200, text=f"data: {chunk}\n\n")
+        route = self._gemini({"a": httpx.Response(status), "b": ok})
+        assert await self._ask("a, b") == "Hi"
+        assert await self._ask("a, b") == "Hi"
+        used = [c.request.headers["x-goog-api-key"] for c in route.calls]
+        assert used == ["a", "b", "b"]
+
+    @respx.mock
+    async def test_all_keys_used_up_says_how_long_to_wait(self) -> None:
+        busy = httpx.Response(429, headers={"retry-after": "20"})
+        route = self._gemini({"a": busy, "b": busy})
+        for _ in range(2):
+            with pytest.raises(ProviderBusyError) as caught:
+                await self._ask("a,b")
+            assert 15 < (caught.value.retry_after_s or 0) <= 20
+        assert route.call_count == 2
+
+    @respx.mock
+    async def test_an_overloaded_gemini_is_busy_and_no_key_rests(self) -> None:
+        route = self._gemini({"a": httpx.Response(503), "b": httpx.Response(503)})
+        with pytest.raises(ProviderBusyError) as caught:
+            await self._ask("a,b")
+        assert caught.value.retry_after_s == 5
+        assert route.call_count == 1

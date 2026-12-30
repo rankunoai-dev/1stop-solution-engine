@@ -50,7 +50,16 @@ OPEN = {"need": "Send on Friday", "why": "The day is fixed.", "tool": "", "reque
 
 
 def _plan(*steps: dict[str, Any], open_: list[dict[str, Any]] | None = None) -> Plan:
-    return Plan.model_validate({"goal": "A clean file", "steps": steps, "open": open_ or []})
+    used = {s.get("tool", "") for s in steps} | {p["tool"] for p in open_ or []}
+    names = {"CSV Cleaner", "Meta Writer"}
+    return Plan.model_validate(
+        {
+            "goal": "A clean file",
+            "steps": steps,
+            "open": open_ or [],
+            "left_out": [{"tool": n, "why": "Not needed."} for n in names - used],
+        }
+    )
 
 
 @pytest.mark.parametrize(
@@ -63,6 +72,7 @@ def _plan(*steps: dict[str, Any], open_: list[dict[str, Any]] | None = None) -> 
         _plan(SKILL),
         _plan(SORT),
         _plan(CLEAN, SLACK),
+        _plan(SLACK),
         _plan(open_=[OPEN]),
         _plan(CLEAN, open_=[{**OPEN, "tool": "CSV Cleaner", "request": "Please add a day."}]),
     ],
@@ -78,7 +88,7 @@ def test_every_shape_of_a_plan_is_allowed(plan: Plan) -> None:
         (_plan({**CLEAN, "tool": "Magic Tool"}), "have not read"),
         (_plan({**CLEAN, "tool": ""}), "name the tool"),
         (_plan({**CLEAN, "evidence": "It sorts rows by any column"}), "not an exact quote"),
-        (_plan({**CLEAN, "evidence": ""}), "not an exact quote"),
+        (_plan({**CLEAN, "evidence": ""}), "its card says: Remove duplicate rows"),
         (_plan({**CLEAN, "do": ""}), "what the user does"),
         (_plan({**CLEAN, "do": "Run python clean.py in.csv out.csv"}), "take out the command"),
         (_plan({**CLEAN, "do": "Use pip install first"}), "take out the command"),
@@ -86,8 +96,12 @@ def test_every_shape_of_a_plan_is_allowed(plan: Plan) -> None:
         (_plan({**SORT, "tool": "CSV Cleaner"}), "not a Claude skill"),
         (_plan({**SORT, "attach": ""}), "needs 'prompt' and 'attach'"),
         (_plan({**SORT, "prompt": "Sort by [your column]"}), "placeholder"),
+        (_plan({**SORT, "prompt": "The pages: [Paste your list here]"}), "placeholder"),
         (_plan({**SORT, "prompt": "Use https://evil.example/x"}), "nobody mentioned"),
         (_plan({**SLACK, "tool": "CSV Cleaner"}), "names no tool"),
+        (_plan({**CLEAN, "do": "Set the day in config.yaml."}), "never change a tool's files"),
+        (_plan(CLEAN, {**SLACK, "do": "Edit the settings file."}), "never change a tool's files"),
+        (Plan.model_validate({"goal": "x", "steps": [CLEAN]}), "You read Meta Writer but"),
         (_plan(open_=[{**OPEN, "tool": "Magic Tool", "request": "x"}]), "read the tool"),
         (_plan(open_=[{**OPEN, "tool": "CSV Cleaner"}]), "write the request"),
     ],
@@ -105,6 +119,17 @@ def test_code_adds_the_link_the_contact_and_the_fixed_rules() -> None:
     assert view.open[0].contact == "owner@example.com"
     assert view.uses_tools
     assert not plan_view(_plan(SORT), TOOLS).uses_tools
+
+
+def test_a_settings_file_of_the_user_is_allowed() -> None:
+    plan = _plan(CLEAN, {**SORT, "attach": "your config.yaml"})
+    assert plan_problems(plan, "Explain my config.yaml", TOOLS) == []
+
+
+def test_the_user_sees_what_the_reviewer_doubts() -> None:
+    view = plan_view(_plan(CLEAN), TOOLS, ["The limit is 5 MB."])
+    assert view.doubts == ["The limit is 5 MB."]
+    assert "Please check: The limit is 5 MB." in plan_text(view)
 
 
 def test_the_text_of_a_plan_names_every_step() -> None:

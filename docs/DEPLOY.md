@@ -71,7 +71,7 @@ committed to the repository.
 | `LLM_MODEL` | Model name for the configured provider. Required for paid providers, and it must have a price in `src/integrations/llm/pricing.py` | `llama3.2` for Ollama; `claude-haiku-4-5` for Anthropic |
 | `OLLAMA_BASE_URL` | URL of the Ollama server (only when `LLM_PROVIDER=ollama`) | `http://your-ollama-host:11434` |
 | `ANTHROPIC_API_KEY` | Anthropic API key (only when `LLM_PROVIDER=anthropic`) **(secret)** | From console.anthropic.com |
-| `GEMINI_API_KEY` | Google Gemini API key (only when `LLM_PROVIDER=gemini`) **(secret)** | From aistudio.google.com |
+| `GEMINI_API_KEY` | Google Gemini API key (only when `LLM_PROVIDER=gemini`). Several keys with commas between them are used in turn when a limit is used up **(secret)** | From aistudio.google.com |
 | `GDRIVE_SERVICE_ACCOUNT_JSON_B64` | Google service account key, base64-encoded **(secret)** | Optional. Share the tool list and the document folders with the service account. |
 | `GDRIVE_REGISTRY_FOLDER_ID` | Drive folder that holds the tool list | Optional, from the folder address |
 | `GDRIVE_REGISTRY_FILE_NAME` | Name of the Excel file or Google Sheet | Optional |

@@ -265,6 +265,8 @@ export interface Plan {
   steps: PlanStep[]
   open: OpenPart[]
   uses_tools: boolean
+  /** What the reviewer still finds wrong; missing in older plans. */
+  doubts?: string[]
 }
 export interface AgentActivity {
   kind: string

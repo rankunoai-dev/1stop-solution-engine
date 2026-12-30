@@ -12,6 +12,7 @@ from src.core.errors import IntegrationError, ProviderBusyError
 __all__ = ["raise_for_api_error"]
 
 
+_OVERLOAD_WAIT = 5.0
 _WAIT_RE = re.compile(r"(?:try again|retry) in (?:(\d+)m)?(\d+(?:\.\d+)?)s", re.IGNORECASE)
 
 
@@ -30,7 +31,8 @@ async def raise_for_api_error(provider: str, resp: httpx.Response) -> None:
 
     ``raise_for_status`` gives only "400 Bad Request", which hides causes an
     admin can fix, such as an empty credit balance or a retired model.  A 429
-    raises ``ProviderBusyError``, so the user can be told to wait.
+    raises ``ProviderBusyError``, so the call can be made again later, and so does an
+    overloaded provider (503, or 529 at Anthropic).
     """
     if resp.status_code < 400:
         return
@@ -43,4 +45,6 @@ async def raise_for_api_error(provider: str, resp: httpx.Response) -> None:
     detail = f"HTTP {resp.status_code}: {reason[:300]}"
     if resp.status_code == 429:
         raise ProviderBusyError(provider, detail, _wait_seconds(resp, reason))
+    if resp.status_code in (503, 529):
+        raise ProviderBusyError(provider, detail, _wait_seconds(resp, reason) or _OVERLOAD_WAIT)
     raise IntegrationError(provider, detail)

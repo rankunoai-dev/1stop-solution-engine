@@ -99,7 +99,7 @@ async def test_no_connection_is_held_while_the_model_writes(
 
     try:
         assert '"done"' in resp.text
-        assert held == [0]
+        assert set(held) == {0}
         assert get_engine().pool.checkedout() == 0  # type: ignore[attr-defined]
     finally:
         await get_engine().dispose()

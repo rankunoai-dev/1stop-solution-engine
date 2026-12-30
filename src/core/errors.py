@@ -79,7 +79,7 @@ class IntegrationError(RankunoError):
 
 
 class ProviderBusyError(IntegrationError):
-    """A provider refused the call because its rate limit is used up (HTTP 429)."""
+    """A provider refused the call for now: its rate limit is used up, or it is overloaded."""
 
     def __init__(self, service: str, detail: str, retry_after_s: float | None = None) -> None:
         """Record how long the provider asks us to wait, when it says so."""

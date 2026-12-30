@@ -469,9 +469,11 @@ With `CHAT_MODE=agent` (the default) every chat message goes to an agent (`src/m
 
 - At most 10 actions per message, and every AI call is checked against the day and month caps first (`structured_call.py`).
 - A user only gets documents they may see. With a tool picked in the filter, the agent can use no other tool.
-- A plan is refused when it uses a tool that the agent has not read, when the proof is not an exact quote from the tool's text, or when it has a command, a placeholder or an unknown web address. An answer is refused when it has no source. The agent gets the reason and goes on.
+- A plan is refused when it uses a tool that the agent has not read, when the proof is not an exact quote from the tool's text, or when it has a command, a settings file, a placeholder or an unknown web address, or when a tool that was read is left out without a reason. An answer is refused when it has no source. The agent gets the reason and goes on.
 - The rules "change nothing else", "ask if something is unclear" and "give the result as a file" are added to every prompt.
 - The agent can only read. It cannot send, change or delete anything.
+
+**The reviewer** (`reviewer.py`) is a second AI call with its own instructions. It reads the same texts as the agent and looks for made-up facts, broken limits, missed needs and tools left out without a good reason. Its remarks go back to the agent. There are at most two reviews per message, and what is still wrong after the last one is shown to the user. Questions to the user are not reviewed.
 
 **In the chat.** A `step` event per action shows what the agent is doing, and a `plan` event carries the plan. Both are saved in `messages.details`, so an opened chat shows them again. The answer appears in one piece, because it is checked before it is shown.
 

@@ -31,7 +31,8 @@ class WordEmbedder:
 class ScriptedLLM:
     """Gives the next prepared reply for each role and remembers what it was asked.
 
-    The role is a word from the first line of the system prompt, such as "agent".
+    The role is a word from the first line of the system prompt, such as "agent".  A reviewer
+    without prepared replies finds nothing wrong and is not remembered.
     """
 
     def __init__(self, **replies: list[Any]) -> None:
@@ -49,6 +50,9 @@ class ScriptedLLM:
     async def stream(self, messages: list[Message], **options: Any) -> AsyncGenerator[Delta, None]:
         self.temperatures.append(options["temperature"])
         first_line = messages[0].content.splitlines()[0].lower()
+        if "reviewer" in first_line and "reviewer" not in self._replies:
+            yield Delta(text='{"problems": []}')
+            return
         role = next(r for r in self._replies if r in first_line)
         self.asked.append((role, messages[-1].content))
         reply = self._replies[role].pop(0)
