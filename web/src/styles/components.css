@@ -1288,6 +1288,10 @@
   max-width: 65ch;
 }
 
+.solve-result__why--last {
+  margin-bottom: var(--space-6);
+}
+
 .match {
   margin: var(--space-5) 0 var(--space-6);
 }

@@ -121,7 +121,16 @@ export function SolveResult({ result }: { result: PromptCardResult }) {
       <h2 className="solve-result__title">{headline(result)}</h2>
       {result.explanation !== null && <p className="solve-result__why">{result.explanation}</p>}
       {plain && <p className="solve-result__why"><SafeMarkdown text={result.message} /></p>}
-      <MatchSummary result={result} />
+      {outcome === 'no_match' ? (
+        // A low score is only a few shared words, so it is not shown as "covered".
+        <p className="solve-result__why solve-result__why--last">
+          {result.score_percent > 0
+            ? `The closest tool only shares a few words with your problem (${result.score_percent}% match, and at least ${result.partial_percent}% is needed).`
+            : 'Nothing in the tools\u2019 documents matches your problem.'}
+        </p>
+      ) : (
+        <MatchSummary result={result} />
+      )}
 
       {outcome === 'run_guide' && guide !== null && <RunGuideView guide={guide} />}
       {outcome === 'prompt_card' && card !== null && result.paste_text !== null && (

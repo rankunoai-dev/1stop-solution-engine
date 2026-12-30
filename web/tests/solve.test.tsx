@@ -80,6 +80,8 @@ describe('SolvePage', () => {
 
   it('says so when no tool fits', async () => {
     expect(await solve({})).toHaveTextContent('No RankUno tool does this yet')
+    expect(screen.getByText(/10% match, and at least 40% is needed/)).toBeInTheDocument()
+    expect(screen.queryByText(/of your problem is covered/)).toBeNull()
   })
 
   it('shows the command of a run guide', async () => {
