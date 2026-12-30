@@ -176,6 +176,54 @@ async def test_the_user_sees_why_it_is_too_big(pipeline: _Pipeline) -> None:
     assert result.needs[0].reason == "Needs pandas to be installed"
 
 
+QUICK = {"prompt": "Sort the rows by date.", "you_should_see": "The oldest row first."}
+
+
+@pytest.mark.parametrize(("chat_with", "runs_tool"), [("users_file", False), ("tool_result", True)])
+async def test_a_chat_can_do_it_without_changing_the_tool(
+    pipeline: _Pipeline, chat_with: str, runs_tool: bool
+) -> None:
+    # A chat reads other file types, so only a service or an account stands in the way.
+    library = [{"kind": "library", "name": "pandas"}]
+    judged = _judged("prompt", chat_with=chat_with, outside=library)
+    bad = {**QUICK, "prompt": "Sort by [your column]."}
+    result = await pipeline.run(judge=[judged], writer=[bad, QUICK])
+    assert result.outcome is Outcome.PROMPT_CARD
+    assert result.card is None
+    assert result.paste_text is not None
+    assert result.paste_text.startswith("Sort the rows by date.")
+    assert "ask me before you start" in result.paste_text
+    assert result.paste_text in result.message
+    assert bool(result.guides) == runs_tool
+    assert any("your own file" in s for s in result.your_steps) != runs_tool
+
+
+@pytest.mark.parametrize(("chat_with", "sees_tool"), [("users_file", False), ("tool_result", True)])
+async def test_the_writer_sees_only_a_tool_that_is_used(
+    pipeline: _Pipeline, chat_with: str, sees_tool: bool
+) -> None:
+    llm = ScriptedLLM(
+        reader=[CLEAR], judge=[_judged("prompt", chat_with=chat_with)], writer=[QUICK]
+    )
+    await pipeline.run_with(llm)
+    assert ("clean.py" in llm.asked[2][1]) == sees_tool
+
+
+async def test_a_skill_goes_into_the_chat(pipeline: _Pipeline) -> None:
+    pipeline.resources = _resources(card=ToolCard(stack="Claude skill", entry_points=["SKILL.md"]))
+    result = await pipeline.run(judge=[_judged("prompt", chat_with="tool_result")], writer=[QUICK])
+    assert result.guides == []
+    assert any("files of CSV Cleaner" in s for s in result.your_steps)
+
+
+async def test_a_chat_cannot_reach_a_service(pipeline: _Pipeline) -> None:
+    account = [{"kind": "account", "name": "Slack"}]
+    judged = _judged("prompt", chat_with="users_file", outside=account)
+    result = await pipeline.run(judge=[judged])
+    assert result.outcome is Outcome.NOT_BRIDGEABLE
+    assert result.needs[0].reason == "Needs an account or key for Slack"
+
+
 async def test_verdicts_are_asked_without_randomness(pipeline: _Pipeline) -> None:
     llm = ScriptedLLM(reader=[CLEAR], judge=[TOO_BIG])
     await pipeline.run_with(llm)

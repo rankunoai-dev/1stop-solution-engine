@@ -5,8 +5,9 @@ The code decides the order, and every AI call has one small job:
 1. understand        1 AI   the goal, the separate needs and the limits
 2. find tools        code   the few tools whose documents fit the needs best
 3. needs judge       1 AI   per need: covered, a prompt can add it, too big, or no tool
-4. card writer       1 AI   the parts of the card, only when a prompt can close the gap
-5. verifier          code, then 1 AI
+4. quick prompt      1 AI   one prompt for the user's own file, when a chat can close the gap
+   card writer       1 AI   otherwise a card that changes the tool
+5. verifier          code, then 1 AI, only for a card that changes the tool
 
 The result follows from the verdicts by a fixed rule (``needs_judge.overall``).  Steps 3 to
 5 are tried twice at most, so one problem costs at most seven calls, and most cost two.
@@ -19,7 +20,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 
 import sqlalchemy as sa
@@ -47,16 +48,20 @@ from src.modules.assistant.diytool_guide import (
     card_message,
     no_match_message,
     not_bridgeable_message,
+    quick_message,
     run_guide_message,
 )
 from src.modules.assistant.intent import Intent, describe_request, understand
 from src.modules.assistant.needs_judge import (
+    ChatWith,
     Judgement,
     NeedStatus,
     Overall,
+    closed_in_chat,
     judge_needs,
     overall,
 )
+from src.modules.assistant.quick_prompt import is_skill, quick_steps, write_quick_prompt
 from src.modules.assistant.run_guide import fallback_guide, template_guide, write_guide
 from src.modules.assistant.structured_call import BadReplyError, Connect, StructuredLLM
 from src.modules.platform.settings import OneStopSettings
@@ -71,7 +76,7 @@ _logger = logging.getLogger(__name__)
 MAX_CARD_TRIES = 2
 
 # Raise this when results saved by older code or prompts must not be used any more.
-_CACHE_VERSION = 4
+_CACHE_VERSION = 5
 
 
 class Outcome(StrEnum):
@@ -124,6 +129,7 @@ class PromptCardResult(StrictModel):
     card: PromptCard | None = None
     your_steps: list[str] = Field(default_factory=list)
     paste_text: str | None = None
+    you_should_see: str | None = None
     steps: list[str] = Field(default_factory=list)
     cached: bool = False
 
@@ -278,11 +284,14 @@ class PromptCardPipeline:
         verdict = overall(judgement.verdicts)
         if verdict is Overall.NONE or run.main is None:
             return run.result(Outcome.NO_MATCH, no_match_message())
+        if verdict is Overall.PROMPT and closed_in_chat(judgement.verdicts):
+            return await self._quick(llm, run, request, judgement)
         if verdict is Overall.PROMPT:
             return await self._card(llm, run, request, judgement)
 
         # Also with a gap that is too big, the user can already use what is there.
-        guides = await self._guides(llm, run)
+        covered = [n.tool_name for n in run.needs if n.status is NeedStatus.COVERED]
+        guides = await self._guides(llm, run, covered)
         if verdict is Overall.READY:
             return run.result(Outcome.RUN_GUIDE, run_guide_message(guides), guides=guides)
         return run.result(
@@ -342,6 +351,43 @@ class PromptCardPipeline:
                     run.main = by_name[need.tool_name]
                     return
 
+    async def _quick(
+        self, llm: StructuredLLM, run: _Run, request: str, judgement: Judgement
+    ) -> PromptCardResult:
+        """Step 4: one prompt for a chat.  A tool runs first only when its result is needed."""
+        assert run.main is not None  # noqa: S101
+        by_name = {c.facts.name: c for c in run.candidates}
+        first = [
+            v
+            for v in judgement.verdicts
+            if v.chat_with is not ChatWith.USERS_FILE and not is_skill(by_name[v.tool])
+        ]
+        run_first = list(dict.fromkeys(v.tool for v in first))
+        run.steps.append("quick_prompt")
+        tool = by_name[run.main.name]
+        written = await write_quick_prompt(
+            llm,
+            request,
+            judgement.gap,
+            tool,
+            run_first=run_first,
+            done=[
+                n.text
+                for n in run.needs
+                if n.status is NeedStatus.COVERED and n.tool_name in run_first
+            ],
+        )
+        guides = await self._guides(llm, run, run_first)
+        steps = quick_steps(tool, run_first)
+        message = quick_message(judgement.plain_explanation, steps, written, guides)
+        return run.result(Outcome.PROMPT_CARD, message, guides=guides).model_copy(
+            update={
+                "your_steps": steps,
+                "paste_text": written.prompt,
+                "you_should_see": written.you_should_see,
+            }
+        )
+
     async def _card(
         self, llm: StructuredLLM, run: _Run, request: str, judgement: Judgement
     ) -> PromptCardResult:
@@ -376,11 +422,12 @@ class PromptCardPipeline:
             f" our check, so we do not show them. Please ask {contact}.",
         )
 
-    async def _guides(self, llm: StructuredLLM, run: _Run) -> list[ToolGuide]:
-        """Return how to run every tool that covers a need, in the order of the needs."""
-        covered = [n for n in run.needs if n.status is NeedStatus.COVERED]
+    async def _guides(
+        self, llm: StructuredLLM, run: _Run, names: Sequence[str | None]
+    ) -> list[ToolGuide]:
+        """Return how to run each of the named tools, each one once."""
         guides = []
-        for name in dict.fromkeys(n.tool_name for n in covered):
+        for name in dict.fromkeys(names):
             tool = next(c for c in run.candidates if c.facts.name == name)
             guide = template_guide(tool.facts) or await write_guide(llm, tool)
             guides.append(

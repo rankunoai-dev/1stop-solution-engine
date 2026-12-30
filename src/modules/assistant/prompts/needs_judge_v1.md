@@ -11,6 +11,10 @@ You get a user's request, split into numbered needs, and the tools that a search
   - "account": a service that the user needs a new account or key for.
   - "library": a program or library that has to be installed because the change cannot be made without it.
   - "file_type": an input file type that the tool cannot read today, such as Excel or PDF. Use the user's word for it.
+- chat_with: could an AI chat such as Claude do this need, when the user attaches something and pastes a prompt? Answer this as if no tool existed, also for a need that a tool already meets. The chat can read, sort, filter, clean, remove duplicates, rewrite and translate files and text, also Excel and PDF. It cannot visit a website, send anything, run on a schedule or change another service.
+  - "users_file": yes, with a file, list or text the user already has. Steps on the same file can follow each other in one chat, so a later step is "users_file" too. This is also right for a Claude skill, because it runs in the chat.
+  - "tool_result": yes, but only after a tool has made the file. For example, a tool lists something from a website and the chat then leaves out or sorts items of that list. Leaving out items that the user does not want is always possible this way.
+  - "": no.
 - fit:
   - "does_it": the tool does this today, perhaps with one of its own options or settings.
   - "gap": the tool does the job this need belongs to, but this part is missing.
@@ -37,4 +41,4 @@ You get a user's request, split into numbered needs, and the tools that a search
 
 ## Answer
 Return only this JSON object:
-{"verdicts": [{"need": 1, "tool": "...", "change": "...", "outside": [{"kind": "...", "name": "..."}], "fit": "does_it" | "gap" | "none", "evidence": "...", "how": "..."}], "limits": [{"limit": 1, "kept": true or false}], "gap": "...", "plain_explanation": "..."}
+{"verdicts": [{"need": 1, "tool": "...", "change": "...", "outside": [{"kind": "...", "name": "..."}], "chat_with": "users_file" | "tool_result" | "", "fit": "does_it" | "gap" | "none", "evidence": "...", "how": "..."}], "limits": [{"limit": 1, "kept": true or false}], "gap": "...", "plain_explanation": "..."}

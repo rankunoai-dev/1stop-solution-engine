@@ -8,8 +8,15 @@ from typing import Protocol
 
 from src.modules.assistant.card_generator import PromptCard, render_part_a, render_part_b
 from src.modules.assistant.card_resources import ToolFacts, ToolResources
+from src.modules.assistant.quick_prompt import QuickPrompt
 
-__all__ = ["card_message", "no_match_message", "not_bridgeable_message", "run_guide_message"]
+__all__ = [
+    "card_message",
+    "no_match_message",
+    "not_bridgeable_message",
+    "quick_message",
+    "run_guide_message",
+]
 
 
 class _Guide(Protocol):
@@ -51,6 +58,21 @@ def not_bridgeable_message(facts: ToolFacts, explanation: str, guides: Sequence[
     )
     if guides:
         message += f"\n\nWhat you can already use:\n\n{_all_guides(guides)}"
+    return message
+
+
+def quick_message(
+    explanation: str, steps: Sequence[str], written: QuickPrompt, guides: Sequence[_Guide]
+) -> str:
+    """Return the message with one prompt for the user's own file."""
+    listed = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, start=1))
+    message = (
+        f"{explanation}\n\nClaude can do the rest in a chat. No tool has to be changed.\n\n"
+        f"{listed}\n\n```text\n{written.prompt}\n```\n\n"
+        f"**You should see:** {written.you_should_see}"
+    )
+    if guides:
+        message += f"\n\n{_all_guides(guides)}"
     return message
 
 

@@ -21,6 +21,7 @@ const BASE: PromptCardResult = {
   card: null,
   your_steps: [],
   paste_text: null,
+  you_should_see: null,
   steps: [],
   cached: false,
 }
@@ -79,6 +80,18 @@ describe('SolvePage', () => {
     const none = { ...NEED, tool_name: null, status: 'none' as const }
     expect(await solve({ needs: [none] })).toHaveTextContent('No RankUno tool does this yet')
     expect(screen.getByText('No tool')).toBeInTheDocument()
+  })
+
+  it('shows one prompt when no tool has to change', async () => {
+    const result = await solve({
+      outcome: 'prompt_card',
+      your_steps: ['Attach your own file.'],
+      paste_text: 'Sort the rows by year.',
+      you_should_see: 'The oldest year first.',
+    })
+    expect(result).toHaveTextContent('You can do this with one prompt')
+    expect(screen.getByText('Sort the rows by year.')).toBeInTheDocument()
+    expect(screen.queryByText(/Part A/)).not.toBeInTheDocument()
   })
 
   it('asks back when the request is unclear', async () => {

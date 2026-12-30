@@ -14,6 +14,7 @@ Work out what the user wants to get done. You do not know which tools exist, so 
 - "Do not remove duplicates" is a limit, never a need. If the text has only limits and no job, set clear to false and ask what should be done.
 - Something the tool has to do differently is a need, also when it is said as a "not" or an exception: "skip links to PDF files" and "on Friday instead of Monday" are needs.
 - Keep every detail that changes the job, such as "in German", "by date", "to Slack" or "Excel". Put it in the need it belongs to.
+- Opening, reading or saving the user's own file is not a need.
 - Do not add needs that the user did not ask for, and do not split one action into its small steps.
 - At most six needs.
 - If the job is clear enough to search for, set clear to true. Do not ask about details.

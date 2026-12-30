@@ -22,7 +22,16 @@ from src.modules.assistant.structured_call import (
     load_prompt,
 )
 
-__all__ = ["Judgement", "NeedStatus", "NeedVerdict", "Overall", "judge_needs", "overall"]
+__all__ = [
+    "ChatWith",
+    "Judgement",
+    "NeedStatus",
+    "NeedVerdict",
+    "Overall",
+    "closed_in_chat",
+    "judge_needs",
+    "overall",
+]
 
 _MAX_TOKENS = 1500
 _TRIES = 2
@@ -47,6 +56,14 @@ class Fit(StrEnum):
     NONE = "none"
 
 
+class ChatWith(StrEnum):
+    """What an AI chat would need to do the job without any change to a tool."""
+
+    USERS_FILE = "users_file"
+    TOOL_RESULT = "tool_result"
+    NOT_POSSIBLE = ""
+
+
 class Outside(StrictModel):
     """Something the tool would need that it does not have today."""
 
@@ -61,6 +78,7 @@ class NeedVerdict(StrictModel):
     tool: Text = ""
     change: Text = ""
     outside: list[Outside] = Field(default_factory=list)
+    chat_with: ChatWith = ChatWith.NOT_POSSIBLE
     fit: Fit
     evidence: Text = ""
     how: Text = ""
@@ -72,7 +90,18 @@ class NeedVerdict(StrictModel):
             return NeedStatus.COVERED
         if self.fit is Fit.NONE:
             return NeedStatus.NONE
-        return NeedStatus.TOO_BIG if self.outside else NeedStatus.PROMPT
+        return NeedStatus.TOO_BIG if self.blockers else NeedStatus.PROMPT
+
+    @property
+    def blockers(self) -> list[Outside]:
+        """Return what stands in the way.
+
+        A chat reads other file types and needs nothing installed, but it cannot reach a
+        service or an account.
+        """
+        if self.chat_with is ChatWith.NOT_POSSIBLE:
+            return self.outside
+        return [o for o in self.outside if o.kind in ("service", "account")]
 
     @property
     def reason(self) -> str:
@@ -83,7 +112,7 @@ class NeedVerdict(StrictModel):
             "library": "{} to be installed",
             "file_type": "support for {} files",
         }
-        return "Needs " + " and ".join(words[o.kind].format(o.name) for o in self.outside)
+        return "Needs " + " and ".join(words[o.kind].format(o.name) for o in self.blockers)
 
 
 class LimitVerdict(StrictModel):
@@ -114,7 +143,8 @@ class Overall(StrEnum):
 def overall(verdicts: list[NeedVerdict]) -> Overall:
     """Return the result for the whole request.
 
-    A prompt card changes one tool, so gaps in two tools count as too big.
+    A chat can close gaps around several tools.  A card that changes a tool is for one
+    tool, so such gaps in two tools count as too big.
     """
     statuses = {v.status for v in verdicts}
     if statuses == {NeedStatus.COVERED}:
@@ -122,9 +152,17 @@ def overall(verdicts: list[NeedVerdict]) -> Overall:
     if statuses == {NeedStatus.NONE}:
         return Overall.NONE
     if statuses <= {NeedStatus.COVERED, NeedStatus.PROMPT}:
+        if closed_in_chat(verdicts):
+            return Overall.PROMPT
         changed = {v.tool for v in verdicts if v.status is NeedStatus.PROMPT}
         return Overall.PROMPT if len(changed) == 1 else Overall.TOO_BIG
     return Overall.TOO_BIG
+
+
+def closed_in_chat(verdicts: list[NeedVerdict]) -> bool:
+    """Return whether an AI chat can close every gap, so no tool has to be changed."""
+    gaps = [v for v in verdicts if v.status is NeedStatus.PROMPT]
+    return bool(gaps) and all(v.chat_with is not ChatWith.NOT_POSSIBLE for v in gaps)
 
 
 def _plain(text: str) -> str:

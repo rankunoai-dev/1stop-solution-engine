@@ -19,6 +19,7 @@ __all__ = [
     "ALWAYS_FORBIDDEN",
     "CardDraft",
     "PromptCard",
+    "get_the_files",
     "part_a_steps",
     "render_part_a",
     "render_part_b",

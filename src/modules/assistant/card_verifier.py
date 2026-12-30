@@ -15,7 +15,7 @@ from src.modules.assistant.card_generator import PromptCard, render_part_b
 from src.modules.assistant.card_resources import ToolResources
 from src.modules.assistant.structured_call import StructuredLLM, block, load_prompt
 
-__all__ = ["CardCheck", "code_problems", "verify_card"]
+__all__ = ["CardCheck", "code_problems", "text_problems", "verify_card"]
 
 _MAX_TOKENS = 600
 
@@ -35,12 +35,21 @@ class CardCheck(StrictModel):
     problems: list[str] = Field(default_factory=list)
 
 
+def text_problems(written: str, known_text: str) -> list[str]:
+    """Return placeholders in *written* and web addresses that *known_text* does not have."""
+    problems = []
+    if found := _PLACEHOLDER_RE.search(written):
+        problems.append(f"The text still has a placeholder: {found.group()}")
+    for address in dict.fromkeys(u.rstrip(".,;:") for u in _URL_RE.findall(written)):
+        if address not in known_text:
+            problems.append(f"This address is not in the tool's documents: {address}")
+    return problems
+
+
 def code_problems(card: PromptCard, resources: ToolResources) -> list[str]:
     """Return what is wrong with the card, as far as code can tell."""
-    problems = []
     written = "\n".join([card.context, card.gap, card.ask, *card.guardrails, *card.verification])
-    if found := _PLACEHOLDER_RE.search(written):
-        problems.append(f"The card still has a placeholder: {found.group()}")
+    problems = text_problems(written, resources.text)
     if found := _TOO_MUCH_RE.search(card.ask):
         problems.append(f"The ask goes beyond a small change: {found.group()}")
     known = resources.known_files
@@ -49,10 +58,6 @@ def code_problems(card: PromptCard, resources: ToolResources) -> list[str]:
         for file in card.files_to_read
         if file.strip("`").removeprefix("./") not in known
     ]
-    known_text = resources.text
-    for address in dict.fromkeys(u.rstrip(".,;:") for u in _URL_RE.findall(written)):
-        if address not in known_text:
-            problems.append(f"This address is not in the tool's documents: {address}")
     return problems
 
 

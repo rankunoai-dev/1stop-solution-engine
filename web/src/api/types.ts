@@ -275,6 +275,7 @@ export interface PromptCardResult {
   card: PromptCard | null
   your_steps: string[]
   paste_text: string | null
+  you_should_see: string | null
   steps: string[]
   cached: boolean
 }

@@ -459,20 +459,22 @@ Markdown is rendered with a sanitiser that allows no raw HTML and no images. Lin
 | 1. Understand: the goal, the separate needs and the limits | one AI call | `intent.py` |
 | 2. Find the tools worth a closer look, at most four | code, the same hybrid search as the chat | `src/modules/retrieval/tool_search.py` |
 | 3. Judge every need against the tools' cards and documents | one AI call | `needs_judge.py` |
-| 4. Card writer | one AI call | `card_generator.py` |
-| 5. Verifier | code first, then one AI call | `card_verifier.py` |
+| 4a. Quick prompt, when a chat can close the gap | one AI call, checked by code | `quick_prompt.py` |
+| 4b. Otherwise a card that changes the tool | one AI call | `card_generator.py` |
+| 5. Verifier, only after 4b | code first, then one AI call | `card_verifier.py` |
 
 The judge gives every need one verdict, and a fixed rule in `needs_judge.overall` turns the verdicts into the result:
 
 | Verdicts | Result |
 | :-- | :-- |
 | Every need is covered | Run guide, for each tool that is needed |
-| The rest can be added to one tool with a prompt | Prompt card |
+| A chat such as Claude can do the rest with the user's file, or with the result of a tool | One prompt to paste. No tool is changed |
+| A chat cannot do the rest, but a small change to one tool can, such as another day for an email | A card that changes the tool |
 | A need is too big, has no tool, or two tools would have to change | No card. The user gets the maintainer's address and the run guide for what already works |
 | No tool has to do with any need | "No RankUno tool solves this right now" |
 | The request is too vague | One question back |
 
-- **The code decides what is too big.** The AI only says what a gap needs from outside the tool: a service, an account, a library or a file type. With nothing in that list, a prompt can add it. A service or file type counts only when the user named it, and the page shows the reason.
+- **The code decides what is too big.** The AI only says what a gap needs from outside the tool: a service, an account, a library or a file type. With nothing in that list, a prompt can add it. For a chat only a service or an account counts, because it can read other file types by itself. A service or file type counts only when the user named it, and the page shows the reason.
 - **No randomness.** These AI calls run at temperature 0, so the same request gets the same verdict as far as the model allows.
 - **Proof.** "Covered" needs an exact quote from the tool's documents, and the code looks it up. A limit that is not kept rules out "covered". An answer that breaks these rules is asked for once more, then the run ends without a promise.
 - A rejected card is written once more. If that one fails too, no card is shown. One problem costs at most seven AI calls, and two when no card is needed. An unknown kind of tool adds one call for its run guide.

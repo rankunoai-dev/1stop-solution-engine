@@ -13,7 +13,9 @@ function headline(result: PromptCardResult): string {
         ? `${result.guides.map((g) => g.tool_name).join(' and ')} do this together`
         : `${tool} already does this`
     case 'prompt_card':
-      return `${tool} is close, and you can add the rest with a prompt`
+      return result.card === null
+        ? 'You can do this with one prompt'
+        : `${tool} is close, and you can add the rest with a prompt`
     case 'not_bridgeable':
       return `${tool} is close, but the rest needs a developer`
     case 'no_match':
@@ -51,6 +53,34 @@ function RunGuideView({ guide, title }: { guide: string; title: string }) {
         </p>
       )}
     </section>
+  )
+}
+
+/** One prompt for the user's own file. */
+function QuickView({ result, pasteText }: { result: PromptCardResult; pasteText: string }) {
+  return (
+    <>
+      <section className="solve-part">
+        <h3>What to do</h3>
+        <ol className="solve-steps">
+          {result.your_steps.map((step) => (
+            <li key={step}><SafeMarkdown text={step} /></li>
+          ))}
+        </ol>
+      </section>
+      <section className="prompt-card" aria-label="The prompt">
+        <header className="prompt-card__head">
+          <h3>The prompt</h3>
+          <CopyButton text={pasteText} label="Copy the prompt" className="btn btn--primary" />
+        </header>
+        <pre className="prompt-card__text" tabIndex={0}>{pasteText}</pre>
+      </section>
+      {result.you_should_see !== null && (
+        <p className="solve-ending">
+          <strong>You should see:</strong> {result.you_should_see}
+        </p>
+      )}
+    </>
   )
 }
 
@@ -134,6 +164,9 @@ export function SolveResult({ result }: { result: PromptCardResult }) {
       )}
       <NeedsList needs={result.needs} goal={result.goal} limits={result.limits} />
 
+      {outcome === 'prompt_card' && card === null && result.paste_text !== null && (
+        <QuickView result={result} pasteText={result.paste_text} />
+      )}
       {outcome === 'prompt_card' && card !== null && result.paste_text !== null && (
         <CardView card={card} yourSteps={result.your_steps} pasteText={result.paste_text} />
       )}
