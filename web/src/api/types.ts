@@ -176,28 +176,6 @@ export interface SpendResponse {
   }
 }
 // Catalog — tool cards
-export interface ToolCardFields {
-  problem: string
-  inputs: string
-  outputs: string
-  link: string
-  how_to_run: string
-  stack: string
-  entry_points: string[]
-  capabilities: string[]
-  guardrails: string[]
-  limitations: string[]
-}
-/** The card as every user can read it; card is null until an admin publishes it. */
-export interface PublicToolCard {
-  tool_id: string
-  status: string
-  author: string | null
-  maintainer: string | null
-  state: string
-  card: ToolCardFields | null
-}
-
 export interface CardListItem {
   tool_id: string
   name: string

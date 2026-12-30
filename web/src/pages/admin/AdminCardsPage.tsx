@@ -40,8 +40,7 @@ export function AdminCardsPage() {
         <div className="admin-page__header">
           <h1 className="admin-page__title">Tool Cards</h1>
           <p className="admin-page__subtitle">
-            A tool card says what a tool does, what it needs and where to open it. Users read it on
-            the tool&rsquo;s page, and the chat uses it to choose tools. Users see it once it is published.
+            Review, edit and approve tool cards for indexing.
           </p>
         </div>
         {loading && <p className="tools-page__status">Loading…</p>}

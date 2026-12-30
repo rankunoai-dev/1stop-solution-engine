@@ -932,69 +932,8 @@
 
 .tool-detail__actions {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-3);
   margin-top: var(--space-5);
-}
-
-/* ─── Tool card, as users read it ─────────────────────────────── */
-.card-view {
-  margin-top: var(--space-6);
-  padding: var(--space-5);
-  max-width: 780px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  overflow-wrap: anywhere;
-}
-
-.card-view__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.card-view__head h2 {
-  font-size: 1.125rem;
-}
-
-.card-view__problem {
-  margin-top: var(--space-3);
-  max-width: 65ch;
-}
-
-.card-view__pairs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--space-5);
-  margin-top: var(--space-5);
-}
-
-.card-view h3 {
-  font-size: 0.9375rem;
-  margin-bottom: var(--space-1);
-}
-
-.card-view ul {
-  padding-left: var(--space-5);
-}
-
-.card-view pre {
-  white-space: pre-wrap;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-}
-
-.card-view__note,
-.card-view details {
-  margin-top: var(--space-5);
-  color: var(--color-text-muted);
-}
-
-.card-view summary {
-  cursor: pointer;
 }
 
 /* ─── Admin Card / Handover pages ─────────────────────────────── */

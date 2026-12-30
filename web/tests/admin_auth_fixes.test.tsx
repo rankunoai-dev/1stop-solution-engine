@@ -211,7 +211,7 @@ describe('AdminCardReviewPage not-found handling', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/^Draft:/)).toBeInTheDocument()
+      expect(screen.getByText('State: draft')).toBeInTheDocument()
     })
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeInTheDocument()
     expect(screen.queryByText('Card not found')).not.toBeInTheDocument()
@@ -321,9 +321,9 @@ describe('AdminCardReviewPage submit and revise', () => {
       order.push('submit')
       return { ok: 'submitted' }
     })
-    fireEvent.change(await screen.findByLabelText('What it is for'), { target: { value: 'new' } })
+    fireEvent.change(await screen.findByLabelText('Problem'), { target: { value: 'new' } })
     fireEvent.click(screen.getByRole('button', { name: 'Submit for review' }))
-    expect(await screen.findByText(/^In review:/)).toBeInTheDocument()
+    expect(await screen.findByText('State: in_review')).toBeInTheDocument()
     expect(order).toEqual(['save', 'submit'])
     expect(update.mock.calls[0]?.[1]).toMatchObject({ problem: 'new' })
   })
@@ -332,6 +332,6 @@ describe('AdminCardReviewPage submit and revise', () => {
     renderCard('published')
     vi.spyOn(client.api, 'reviseCard').mockResolvedValue({ ok: 'draft' })
     fireEvent.click(await screen.findByRole('button', { name: 'Edit again' }))
-    expect(await screen.findByText(/^Draft:/)).toBeInTheDocument()
+    expect(await screen.findByText('State: draft')).toBeInTheDocument()
   })
 })

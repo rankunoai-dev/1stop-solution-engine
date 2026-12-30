@@ -475,8 +475,6 @@ With `CHAT_MODE=agent` (the default) every chat message goes to an agent (`src/m
 
 **In the chat.** A `step` event per action shows what the agent is doing, and a `plan` event carries the plan. Both are saved in `messages.details`, so an opened chat shows them again. The answer appears in one piece, because it is checked before it is shown.
 
-**Where users see the tool card:** on the page of the tool (`GET /api/v1/tools/{id}/card`), once it is published.
-
 **The link of a tool** is a field of the tool card (`link`). Without one, the plan says whom to ask for it.
 
 **Not saved for reuse.** Unlike the workflow, the agent does not use `answer_cache`.
