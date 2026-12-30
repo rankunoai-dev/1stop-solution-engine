@@ -1,17 +1,25 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { NavBar } from '../components/NavBar'
+import { ToolCard } from '../components/ToolCard'
 import { api } from '../api/client'
-import type { ToolRow } from '../api/types'
+import { useAuth } from '../hooks/useAuth'
+import type { PublicToolCard, ToolRow } from '../api/types'
 
 export function ToolDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const { user } = useAuth()
+  const [card, setCard] = useState<PublicToolCard | null>(null)
+  const [cardError, setCardError] = useState(false)
   const [tool, setTool] = useState<ToolRow | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (id === undefined) return
+    setCard(null)
+    setCardError(false)
+    api.readToolCard(id).then(setCard).catch(() => setCardError(true))
     api
       .listTools()
       .then((all) => {
@@ -43,10 +51,21 @@ export function ToolDetailPage() {
               <Link to={`/chat?tool=${tool.id}`} className="btn btn--primary">
                 Chat about {tool.name}
               </Link>
+              {user?.role === 'admin' && (
+                <Link to={`/admin/cards/${tool.id}`} className="btn btn--secondary">
+                  Edit tool card
+                </Link>
+              )}
               <Link to="/tools" className="btn btn--secondary">
                 ← All tools
               </Link>
             </div>
+            {card !== null && <ToolCard data={card} name={tool.name} />}
+            {cardError && (
+              <p className="tools-page__status tools-page__status--error">
+                The tool card could not be loaded. Reload the page to try again.
+              </p>
+            )}
           </>
         )}
       </div>

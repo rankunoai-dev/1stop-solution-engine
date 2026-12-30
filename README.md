@@ -57,7 +57,7 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Chat history: the question is saved before the AI starts, a question without an answer has a Try again button, and opened chats stay in the browser until logout or until the page is closed | Dec 2026 |
 | Clickable citations: the numbers in an answer and the titles in its source list open the document on GitHub or in Google Drive; tool cards have no link; readers need their own access there | Dec 2026 |
 | Spending caps can be changed while the app runs (API only), with alerts by email | Dec 2026 |
-| Tool cards: all nine fields can be edited, published cards can be edited again and are searchable | Dec 2026 |
+| Tool cards: users read the published card on the page of the tool; admins fill in its ten fields under **Tool cards**, can edit it again after publishing, and it is searchable | Dec 2026 |
 | Docker image with the web app, the prompts and gitleaks; tested on a laptop, not yet on Railway | Dec 2026 |
 | Chat agent: finds and reads tools by itself, then gives an answer or a plan with tools, prompts to copy and steps by hand | Works on a demo. The quality of its plans is not measured yet |
 

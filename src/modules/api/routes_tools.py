@@ -1,12 +1,16 @@
-"""Tools listing endpoint (R1.13)."""
+"""Tools list (R1.13) and the tool card that every user can read."""
 
 from __future__ import annotations
 
+import uuid
+
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import current_user, get_db_conn
+from src.modules.catalog.review import get_card
+from src.modules.catalog.schemas import CardState
 from src.modules.platform.auth import UserRow
 from src.modules.platform.tables import t_documents, t_spaces, t_tools
 
@@ -57,3 +61,34 @@ async def list_tools(
         }
         for row in result.mappings()
     ]
+
+
+@router_tools.get("/tools/{tool_id}/card")
+async def read_tool_card(
+    tool_id: uuid.UUID,
+    user: UserRow = Depends(current_user),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
+) -> dict[str, object]:
+    """Return the published tool card with its owner.
+
+    ``card`` is null while no card is published.  ``state`` then says how far it is.
+    """
+    _ = user
+    result = await conn.execute(
+        sa.select(t_tools.c.maintainer_email, t_tools.c.author_name, t_tools.c.status)
+        .join(t_spaces, t_spaces.c.id == t_tools.c.space_id)
+        .where(t_tools.c.id == tool_id, t_spaces.c.slug == "internal")
+    )
+    tool = result.mappings().fetchone()
+    if tool is None:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    row = await get_card(conn, tool_id)
+    published = row is not None and row.state is CardState.PUBLISHED
+    return {
+        "tool_id": str(tool_id),
+        "status": tool["status"],
+        "author": tool["author_name"],
+        "maintainer": tool["maintainer_email"],
+        "state": str(row.state) if row is not None else "none",
+        "card": row.card.model_dump() if row is not None and published else None,
+    }

@@ -7,17 +7,23 @@ import type { CardDetail } from '../../api/types'
 const LIST_FIELDS = ['entry_points', 'capabilities', 'guardrails', 'limitations'] as const
 
 const CARD_FIELDS = [
-  { key: 'problem', label: 'Problem' },
-  { key: 'inputs', label: 'Inputs' },
-  { key: 'outputs', label: 'Outputs' },
-  { key: 'link', label: 'Link that users open (https://…)' },
-  { key: 'how_to_run', label: 'How to Run' },
-  { key: 'stack', label: 'Stack' },
-  { key: 'entry_points', label: 'Entry points (one per line)' },
-  { key: 'capabilities', label: 'Capabilities (one per line)' },
-  { key: 'guardrails', label: 'Guardrails (one per line)' },
-  { key: 'limitations', label: 'Limitations (one per line)' },
+  { key: 'problem', label: 'What it is for', help: 'The problem it solves, in one or two sentences.' },
+  { key: 'link', label: 'Link', help: 'Where users open the tool. It must start with https://. Not the GitHub page.' },
+  { key: 'capabilities', label: 'What it can do', help: 'One per line, such as: Remove duplicate rows.' },
+  { key: 'limitations', label: 'What it cannot do', help: 'One per line. The chat relies on this to make honest plans.' },
+  { key: 'inputs', label: 'What you give it', help: 'Such as: One CSV file.' },
+  { key: 'outputs', label: 'What you get', help: 'Such as: A clean copy of the file.' },
+  { key: 'guardrails', label: 'What it must never do', help: 'One per line.' },
+  { key: 'stack', label: 'Built with', help: 'Such as: Python 3.11. Write "Claude skill" if it is used inside a Claude chat.' },
+  { key: 'how_to_run', label: 'How developers run it', help: 'Commands and setup. Users never need this.' },
+  { key: 'entry_points', label: 'Main files or commands', help: 'One per line, for developers.' },
 ] as const
+
+const STATE_HELP: Record<string, string> = {
+  draft: 'Draft: fill in the fields, then submit it for review. Users do not see it yet.',
+  in_review: 'In review: check the text, then approve it to publish it.',
+  published: 'Published: users see this card. To change it, choose "Edit again" at the bottom.',
+}
 
 export function AdminCardReviewPage() {
   const { toolId } = useParams<{ toolId: string }>()
@@ -140,7 +146,9 @@ export function AdminCardReviewPage() {
           </Link>
           <h1 className="admin-page__title">Tool Card</h1>
           {card !== null && (
-            <p className="admin-page__subtitle">State: {card.state}</p>
+            <p className="admin-page__subtitle">
+              {STATE_HELP[card.state] ?? `State: ${card.state}`}
+            </p>
           )}
         </div>
 
@@ -152,7 +160,7 @@ export function AdminCardReviewPage() {
 
         {card !== null && !loading && (
           <div className="card-form">
-            {CARD_FIELDS.map(({ key, label }) => (
+            {CARD_FIELDS.map(({ key, label, help }) => (
               <div key={key} className="card-form__field">
                 <label className="card-form__label" htmlFor={`field-${key}`}>
                   {label}
@@ -163,8 +171,12 @@ export function AdminCardReviewPage() {
                     </span>
                   )}
                 </label>
+                <p id={`help-${key}`} className="card-form__evidence">
+                  {help}
+                </p>
                 <textarea
                   id={`field-${key}`}
+                  aria-describedby={`help-${key}`}
                   className="form-input card-form__textarea"
                   value={fields[key] ?? ''}
                   onChange={(e) => setFields((prev) => ({ ...prev, [key]: e.target.value }))}
@@ -175,6 +187,9 @@ export function AdminCardReviewPage() {
             ))}
 
             <div className="card-form__actions">
+              <Link to={`/tools/${toolId ?? ''}`} className="btn btn--secondary">
+                See the tool&rsquo;s page
+              </Link>
               {isDraft && (
                 <>
                   <button

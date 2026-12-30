@@ -59,6 +59,9 @@ export function ToolsPage() {
                 )}
               </div>
               <div className="tool-card__actions">
+                <Link to={`/tools/${tool.id}`} className="btn btn--sm btn--secondary">
+                  See tool card
+                </Link>
                 <Link
                   to={`/chat?tool=${tool.id}`}
                   className="btn btn--sm btn--secondary"

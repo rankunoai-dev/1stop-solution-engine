@@ -41,7 +41,7 @@ export function NavBar() {
               to="/admin/cards"
               className={`navbar-link${isActive('/admin/cards') ? ' active' : ''}`}
             >
-              Cards
+              Tool cards
             </Link>
             <Link
               to="/admin/quarantine"

@@ -5,6 +5,7 @@ import type {
   JobRow,
   ToolRow,
   CardListItem,
+  PublicToolCard,
   CardDetail,
   HandoverState,
   QuarantineItem,
@@ -81,6 +82,7 @@ export const api = {
   me: () => apiFetch<UserInfo>('/me'),
   // Tools
   listTools: () => apiFetch<ToolRow[]>('/tools'),
+  readToolCard: (toolId: string) => apiFetch<PublicToolCard>(`/tools/${toolId}/card`),
   // Conversations
   listConversations: () => apiFetch<ConversationSummary[]>('/conversations'),
   getConversation: (conversationId: string) =>

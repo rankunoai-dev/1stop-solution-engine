@@ -199,3 +199,55 @@ class TestListToolsIntegration:
         assert res.status_code == 200
         data = res.json()
         assert any(t["name"] == "Test Tool" for t in data)
+
+
+@pytest.mark.integration
+class TestReadToolCardIntegration:
+    async def test_requires_login(
+        self,
+        client: AsyncClient,  # type: ignore[name-defined] # noqa: F821
+    ) -> None:
+        res = await client.get(f"/api/v1/tools/{uuid.uuid4()}/card")
+        assert res.status_code == 401
+
+    async def test_staff_read_the_card_only_once_it_is_published(
+        self,
+        client: AsyncClient,  # type: ignore[name-defined] # noqa: F821
+        db_conn: AsyncConnection,
+    ) -> None:
+        from src.modules.platform.tables import t_tool_cards  # noqa: PLC0415
+        from tests.modules.api.test_routes_chat import _login as _do_login  # noqa: PLC0415
+
+        space_id = await db_conn.scalar(
+            sa.select(t_spaces.c.id).where(t_spaces.c.slug == "internal")
+        )
+        tool_id = uuid.uuid4()
+        await db_conn.execute(
+            sa.insert(t_tools).values(
+                id=tool_id, space_id=space_id, slug=f"card-{tool_id}", name="Card Tool"
+            )
+        )
+        token, _ = await _do_login(client, db_conn, f"card-{uuid.uuid4()}@test.com")
+        url = f"/api/v1/tools/{tool_id}/card"
+
+        res = await client.get(url, cookies={"session": token})
+        assert (res.json()["state"], res.json()["card"]) == ("none", None)
+
+        await db_conn.execute(
+            sa.insert(t_tool_cards).values(
+                tool_id=tool_id, state="draft", card={"problem": "Secret draft"}, evidence={}
+            )
+        )
+        res = await client.get(url, cookies={"session": token})
+        assert (res.json()["state"], res.json()["card"]) == ("draft", None)
+
+        await db_conn.execute(
+            sa.update(t_tool_cards)
+            .where(t_tool_cards.c.tool_id == tool_id)
+            .values(state="published")
+        )
+        res = await client.get(url, cookies={"session": token})
+        assert res.json()["card"]["problem"] == "Secret draft"
+
+        res = await client.get(f"/api/v1/tools/{uuid.uuid4()}/card", cookies={"session": token})
+        assert res.status_code == 404
