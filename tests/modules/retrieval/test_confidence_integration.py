@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from eval.seed_dummy import seed_dummy_tools
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from eval.seed_dummy import seed_dummy_tools
 from src.modules.platform.tables import t_chunks, t_settings_kv
 from src.modules.retrieval.confidence import (
     MatchThresholds,
@@ -69,9 +69,7 @@ async def test_restricted_documents_do_not_count_for_staff(db_conn: AsyncConnect
     )
     problem = "Remove duplicate rows from a CSV file"
     staff = await find_best_tool(db_conn, WordEmbedder(), space, problem)
-    admin = await find_best_tool(
-        db_conn, WordEmbedder(), space, problem, can_see_restricted=True
-    )
+    admin = await find_best_tool(db_conn, WordEmbedder(), space, problem, can_see_restricted=True)
     assert staff is None or staff.tool_id != tools["csv-cleaner"]
     assert admin is not None
     assert admin.tool_id == tools["csv-cleaner"]

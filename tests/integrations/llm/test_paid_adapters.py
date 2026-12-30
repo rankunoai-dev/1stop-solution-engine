@@ -15,7 +15,7 @@ from src.core.errors import ConfigurationError, IntegrationError
 from src.integrations.llm.anthropic_adapter import ANTHROPIC_BASE_URL, AnthropicAdapter
 from src.integrations.llm.base import LLMProvider, Message
 from src.integrations.llm.gemini_adapter import GEMINI_BASE_URL, GeminiAdapter
-from src.modules.assistant.answer import _build_provider
+from src.modules.assistant.answer import build_provider
 from src.modules.platform.settings import LLMProvider as SettingsProvider
 
 
@@ -124,20 +124,20 @@ class TestBuildProvider:
         s_ant.llm_provider = SettingsProvider.ANTHROPIC
         s_ant.anthropic_api_key = SecretStr("sk-ant")
         s_ant.llm_model = "claude-haiku-4-5-20251001"
-        assert isinstance(_build_provider(s_ant), AnthropicAdapter)
+        assert isinstance(build_provider(s_ant), AnthropicAdapter)
 
         s_gem = MagicMock()
         s_gem.llm_provider = SettingsProvider.GEMINI
         s_gem.gemini_api_key = SecretStr("gem-key")
         s_gem.llm_model = "gemini-3.5-flash-lite"
-        assert isinstance(_build_provider(s_gem), GeminiAdapter)
+        assert isinstance(build_provider(s_gem), GeminiAdapter)
 
     def test_missing_api_key_raises_configuration_error(self) -> None:
         s = MagicMock()
         s.llm_provider = SettingsProvider.ANTHROPIC
         s.anthropic_api_key = None
         with pytest.raises(ConfigurationError, match="ANTHROPIC_API_KEY"):
-            _build_provider(s)
+            build_provider(s)
 
     @pytest.mark.parametrize("provider", [SettingsProvider.ANTHROPIC, SettingsProvider.GEMINI])
     def test_paid_provider_needs_a_model(self, provider: SettingsProvider) -> None:
@@ -145,7 +145,7 @@ class TestBuildProvider:
         s.llm_provider = provider
         s.llm_model = None
         with pytest.raises(ConfigurationError, match="LLM_MODEL"):
-            _build_provider(s)
+            build_provider(s)
 
 
 def test_anthropic_request_has_no_temperature() -> None:

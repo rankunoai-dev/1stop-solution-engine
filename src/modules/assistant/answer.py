@@ -81,7 +81,7 @@ from src.modules.retrieval.ranking import (
     rank_chunks,
 )
 
-__all__ = ["answer_stream", "is_answering"]
+__all__ = ["answer_stream", "build_provider", "is_answering"]
 
 _logger = logging.getLogger(__name__)
 
@@ -454,7 +454,7 @@ def _build_doc_user_message(
     return "\n\n".join(parts)
 
 
-def _build_provider(settings: OneStopSettings) -> LLMProviderProtocol:
+def build_provider(settings: OneStopSettings) -> LLMProviderProtocol:
     """Return the configured LLM provider adapter (Ollama, Anthropic, Gemini or Groq)."""
     from src.core.errors import ConfigurationError  # noqa: PLC0415
     from src.integrations.llm.anthropic_adapter import AnthropicAdapter  # noqa: PLC0415
@@ -838,7 +838,7 @@ async def answer_stream(
             return
 
         # Step 6: reserve spend (and release advisory lock before streaming!)
-        provider = _build_provider(settings)
+        provider = build_provider(settings)
         try:
             guard = PersistedSpendGuard.from_settings(settings)
 

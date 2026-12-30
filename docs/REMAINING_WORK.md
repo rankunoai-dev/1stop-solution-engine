@@ -57,6 +57,16 @@ This document lists what is not built, not connected, not good enough yet, or no
 | Last steps of the R1 plan | The security review document (`STEP5_R1.md`), the update of `ARCHITECTURE.md`, and the check of the R1 exit criteria are not done. |
 | R2 features, such as the widget inside other tools | Not started. They were not part of this work. |
 
+### 3.1 Prompt cards
+
+| Item | Status |
+| --- | --- |
+| Prompt cards in the web app | Not built. They work through the API only, and the chat does not use them yet. |
+| Checking a changed tool that a user sends back (R2.5) | Not built. The address exists and answers "not built yet". Until then the card tells the user to send the files to the maintainer. |
+| Telling the maintainer about problems that no tool solves (D-25) | Not built. |
+| The borders of 40% and 80% | First guesses. The sample problems were checked with a simple stand-in for the search model, so check them with the real one and with real questions. An admin page for them does not exist; they are in `settings_kv` under `match_thresholds`. |
+| Quality of the cards | Not tested with a real AI. The tests use prepared answers. |
+
 ## 4. Chat quality
 
 A test of the running app covered 42 questions and actions on two small public repositories, with Google Gemini. The result was 34 passed, 6 partly passed and 2 failed.

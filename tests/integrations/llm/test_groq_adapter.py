@@ -16,7 +16,7 @@ from src.core.errors import ConfigurationError, IntegrationError, ProviderBusyEr
 from src.integrations.llm._stream import estimate_tokens
 from src.integrations.llm.base import LLMProvider, Message
 from src.integrations.llm.groq_adapter import GROQ_BASE_URL, GroqAdapter
-from src.modules.assistant.answer import _build_provider, _failure_event
+from src.modules.assistant.answer import _failure_event, build_provider
 from src.modules.platform.settings import LLMProvider as SettingsProvider
 
 _URL = f"{GROQ_BASE_URL}/chat/completions"
@@ -78,15 +78,15 @@ async def test_failures_are_reported(response: httpx.Response, reason: str) -> N
     await adapter.aclose()
 
 
-def test_build_provider_needs_key_and_model() -> None:
+def testbuild_provider_needs_key_and_model() -> None:
     settings = MagicMock(llm_provider=SettingsProvider.GROQ, llm_model=None, groq_api_key=None)
     with pytest.raises(ConfigurationError, match="LLM_MODEL"):
-        _build_provider(settings)
+        build_provider(settings)
     settings.llm_model = "openai/gpt-oss-20b"
     with pytest.raises(ConfigurationError, match="GROQ_API_KEY"):
-        _build_provider(settings)
+        build_provider(settings)
     settings.groq_api_key = SecretStr("gsk-test")
-    assert isinstance(_build_provider(settings), GroqAdapter)
+    assert isinstance(build_provider(settings), GroqAdapter)
 
 
 def test_estimate_leans_high_for_other_scripts() -> None:

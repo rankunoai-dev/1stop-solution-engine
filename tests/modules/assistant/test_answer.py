@@ -21,8 +21,8 @@ from src.modules.assistant import answer
 from src.modules.assistant.answer import (
     ABSTAIN_THRESHOLD,
     _build_doc_user_message,
-    _build_provider,
     _load_prompt,
+    build_provider,
 )
 from src.modules.platform.settings import LLMProvider, OneStopSettings
 from src.modules.retrieval.ranking import ScoredChunk
@@ -225,7 +225,7 @@ class TestInternalHelpers:
 
 
 # ---------------------------------------------------------------------------
-# _build_provider
+# build_provider
 # ---------------------------------------------------------------------------
 
 
@@ -238,7 +238,7 @@ class TestBuildProvider:
         settings.llm_model = "llama3.2"
         settings.ollama_base_url = "http://localhost:11434"
 
-        provider = _build_provider(settings)
+        provider = build_provider(settings)
         assert isinstance(provider, OllamaAdapter)
 
     def test_raises_for_unsupported_provider(self) -> None:
@@ -247,7 +247,7 @@ class TestBuildProvider:
         settings.llm_model = "foo"
 
         with pytest.raises(NotImplementedError):
-            _build_provider(settings)
+            build_provider(settings)
 
 
 # ---------------------------------------------------------------------------
@@ -390,7 +390,7 @@ class TestCitationsMappedToChunks:
             patch("src.modules.assistant.answer._get_embedder", return_value=embed_mock),
             patch("src.modules.assistant.answer.hybrid_search", AsyncMock(return_value=[])),
             patch("src.modules.assistant.answer.rank_chunks", return_value=[chunk]),
-            patch("src.modules.assistant.answer._build_provider", return_value=fake_provider),
+            patch("src.modules.assistant.answer.build_provider", return_value=fake_provider),
         ):
             events = await _collect_events(
                 answer_stream(mock_conn, "how?", None, None, user_id, space_id)
@@ -448,7 +448,7 @@ class TestCacheHitCostsZero:
         fake_llm = AsyncMock()  # should never be called
 
         with (
-            patch("src.modules.assistant.answer._build_provider", return_value=fake_llm),
+            patch("src.modules.assistant.answer.build_provider", return_value=fake_llm),
         ):
             events = await _collect_events(
                 answer_stream(mock_conn, "q?", None, None, user_id, space_id)
@@ -519,7 +519,7 @@ class TestCapReachedEvent:
                 "src.modules.assistant.answer.PersistedSpendGuard.from_settings",
                 return_value=guard_mock,
             ),
-            patch("src.modules.assistant.answer._build_provider", return_value=fake_provider),
+            patch("src.modules.assistant.answer.build_provider", return_value=fake_provider),
         ):
             events = await _collect_events(
                 answer_stream(mock_conn, "question", None, None, user_id, space_id)
@@ -579,7 +579,7 @@ class TestChatRagHardening:
                 "src.modules.assistant.answer.PersistedSpendGuard.from_settings",
                 return_value=guard_mock,
             ),
-            patch("src.modules.assistant.answer._build_provider", return_value=fake_provider),
+            patch("src.modules.assistant.answer.build_provider", return_value=fake_provider),
         ):
             events = await _collect_events(
                 answer_stream(mock_conn, "q", None, None, user_id, space_id)
@@ -653,7 +653,7 @@ class TestChatRagHardening:
                 "src.modules.assistant.answer.PersistedSpendGuard.from_settings",
                 return_value=guard_mock,
             ),
-            patch("src.modules.assistant.answer._build_provider", return_value=fake_provider),
+            patch("src.modules.assistant.answer.build_provider", return_value=fake_provider),
             patch("src.modules.assistant.answer.cache_write", AsyncMock()),
         ):
             await _collect_events(

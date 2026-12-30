@@ -59,6 +59,7 @@ Internal first, minimum spend. Full framing: [PROBLEM_STATEMENT.md](PROBLEM_STAT
 | Spending caps can be changed while the app runs (API only), with alerts by email | Dec 2026 |
 | Tool cards: all nine fields can be edited, published cards can be edited again and are searchable | Dec 2026 |
 | Docker image with the web app, the prompts and gitleaks; tested on a laptop, not yet on Railway | Dec 2026 |
+| Prompt cards (API only, `POST /api/v1/prompt-card`): a match score per tool, then a run guide, a checked card for a small change, or an honest no; tested with dummy tools and a fake AI, not yet with a real AI ([how it works](docs/ARCHITECTURE.md#85-prompt-card-pipeline-r21-to-r24)) | Dec 2026 |
 
 Test counts in the older rows are from the time of each slice. On 2026-12-28, 965 Python tests without a database, 173 database tests and 69 web tests pass.
 

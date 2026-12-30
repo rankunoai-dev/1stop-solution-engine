@@ -450,6 +450,31 @@ The contract lives as Pydantic models; TypeScript types are generated from the O
 
 Markdown is rendered with a sanitiser that allows no raw HTML and no images. Links are allowed only to the cited document's repo URL or to an allowlist of RankUno domains (F-13).
 
+### 8.5 Prompt card pipeline (R2.1 to R2.4)
+
+`POST /api/v1/prompt-card` takes a problem and returns a run guide, a prompt card or an honest no. The order is fixed in `src/modules/assistant/prompt_card.py`. The AI never decides what happens next.
+
+| Step | Who | File |
+| :-- | :-- | :-- |
+| 1. Match score | code | `src/modules/retrieval/confidence.py` |
+| 2. Judge: can the user close the gap? | one AI call | `adaptability.py` |
+| 3. Gather resources about the problem and the gap | code, the same hybrid search as the chat | `card_resources.py` |
+| 4. Card writer | one AI call | `card_generator.py` |
+| 5. Verifier | code first, then one AI call | `card_verifier.py` |
+
+- Above 80%: a run guide from a template (`run_guide.py`), no AI. The AI is asked once only when no template fits the tool.
+- 40 to 80%: steps 2 to 5. The judge can still say that nothing is missing (run guide) or that the gap is too big (no card).
+- Below 40%: "No RankUno tool solves this right now", no AI.
+- A rejected card is written once more. If that one fails too, no card is shown. One problem costs at most five AI calls.
+- Every AI call books its estimated cost against the day and month caps before it starts and is corrected afterwards (`structured_call.py`).
+- Results that needed the AI are saved in `answer_cache` for 24 hours. A change to the tool card, the documents, the score or the model makes a saved result invalid. Nothing built from restricted documents is saved.
+
+**Why the score is not the RRF score.** The plan names the RRF score, but that score only ranks: the first text of a useless result list scores as high as the first text of a perfect one. The score used here is the share of the user's requirements that the tool's documents cover. Sections on limitations do not count, and a key word that the documents never mention keeps the tool at 80% or lower, so the judge looks at it.
+
+**Fixed text in every card.** The safety rules, the order of work, the steps for the person and the "update the documents" step are added by the code, so the AI cannot leave them out.
+
+To try it without paying for an AI: `python scripts/try_prompt_card.py`.
+
 ---
 
 ## 9. Spending controls (R0) [Decided principle: D-28; numbers pending Q-L07]
@@ -492,6 +517,8 @@ Markdown is rendered with a sanitiser that allows no raw HTML and no images. Lin
 | POST | `/api/v1/auth/logout` | R0 | staff |
 | GET | `/api/v1/me` | R0 | staff |
 | POST | `/api/v1/chat` (SSE) | R0 skeleton, R1 full | staff |
+| POST | `/api/v1/prompt-card` | R2 | staff, rate-limited |
+| POST | `/api/v1/tools/evaluate` (answers 501, not built yet) | R2 | staff |
 | GET | `/api/v1/conversations`, `/{id}` | R1 | staff (own only) |
 | POST | `/api/v1/messages/{id}/feedback` | R1 | staff |
 | GET | `/api/v1/tools`, `/{slug}` | R1 | staff (published cards) |

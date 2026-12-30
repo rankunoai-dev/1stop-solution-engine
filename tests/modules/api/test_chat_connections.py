@@ -79,7 +79,7 @@ async def test_no_connection_is_held_while_the_model_writes(
         patch(f"{_ANSWER}.hybrid_search", AsyncMock(return_value=[])),
         patch(f"{_ANSWER}.rank_chunks", return_value=[chunk]),
         patch(f"{_ANSWER}.PersistedSpendGuard.from_settings", return_value=guard),
-        patch(f"{_ANSWER}._build_provider", return_value=provider),
+        patch(f"{_ANSWER}.build_provider", return_value=provider),
     ):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.post("/api/v1/chat", json={"message": "how to deploy?"})

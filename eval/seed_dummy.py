@@ -65,9 +65,7 @@ async def _seed_tool(
     folder: Path,
 ) -> uuid.UUID:
     existing = await conn.execute(
-        sa.select(t_tools.c.id).where(
-            t_tools.c.space_id == space_id, t_tools.c.slug == folder.name
-        )
+        sa.select(t_tools.c.id).where(t_tools.c.space_id == space_id, t_tools.c.slug == folder.name)
     )
     if (found := existing.scalar_one_or_none()) is not None:
         return found
@@ -129,7 +127,9 @@ async def _seed_tool(
     await update_card(conn, tool_id, card, CardFieldEvidence())
     await submit_for_review(conn, tool_id)
     await approve_card(conn, tool_id, approver, space_id, source_id, folder.name, card)
-    documents = await conn.execute(sa.select(t_documents.c.id).where(t_documents.c.tool_id == tool_id))
+    documents = await conn.execute(
+        sa.select(t_documents.c.id).where(t_documents.c.tool_id == tool_id)
+    )
     for document_id in documents.scalars().all():
         await index_document(conn, document_id, embedder)
     return tool_id

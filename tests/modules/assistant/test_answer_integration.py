@@ -57,7 +57,7 @@ def _fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_Provider, "calls", 0)
     monkeypatch.setattr(_Provider, "fail", False)
     monkeypatch.setattr(answer, "_get_embedder", lambda _s: _Embedder())
-    monkeypatch.setattr(answer, "_build_provider", lambda _s: _Provider())
+    monkeypatch.setattr(answer, "build_provider", lambda _s: _Provider())
     monkeypatch.setattr(answer, "cost_usd", lambda *_a: Decimal("0.02"))
 
 

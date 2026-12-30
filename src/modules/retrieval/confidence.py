@@ -132,17 +132,18 @@ async def load_thresholds(conn: AsyncConnection) -> MatchThresholds:
 # Requirements
 # ---------------------------------------------------------------------------
 
-_SPLIT_RE = re.compile(r"[.!?;]+(?:\s+|$)|\n+|,?\s+and\s+then\s+|,\s+(?:and|then)\s+", re.IGNORECASE)
+_SPLIT_RE = re.compile(
+    r"[.!?;]+(?:\s+|$)|\n+|,?\s+and\s+then\s+|,\s+(?:and|then)\s+", re.IGNORECASE
+)
 _WORD_RE = re.compile(r"[^\W_]+")
 
 # Words that say nothing about the job.  Postgres drops "the", "and" and the like.
-_FILLER = frozenset(
-    """
-    hello hi hey thanks thank please help need needs want wants would like can could you we
-    our us my me your i tool tools use using way able also just some something every each all
-    any new get make let there is it them this that these those same one ones
-    """.split()
-)
+_FILLER_TEXT = """
+hello hi hey thanks thank please help need needs want wants would like can could you we
+our us my me your i tool tools use using way able also just some something every each all
+any new get make let there is it them this that these those same one ones
+"""
+_FILLER = frozenset(_FILLER_TEXT.split())
 
 
 def _key_words(text: str) -> list[str]:
@@ -204,7 +205,7 @@ WITH sections AS MATERIALIZED (
 """
 
 _SCORES_SQL = (
-    _SECTIONS_CTE
+    _SECTIONS_CTE  # noqa: S608 - only fixed text, values are bound
     + """\
 SELECT s.tool_id, r.n,
   max(1 - (s.embedding <=> CAST(r.vector AS vector))) AS closeness,
