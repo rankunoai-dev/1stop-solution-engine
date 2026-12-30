@@ -31,16 +31,16 @@ QUOTE = "Remove duplicate rows from a CSV file."
 
 
 def _judged(second: str, tool: str = "CSV Cleaner") -> dict[str, Any]:
-    first = {"need": 1, "status": "covered", "tool": "CSV Cleaner", "evidence": QUOTE}
+    first = {"need": 1, "fit": "does_it", "tool": "CSV Cleaner", "evidence": QUOTE}
     return {
         "verdicts": [
             first,
             {
                 "need": 2,
-                "status": second,
+                "fit": "does_it" if second == "covered" else "gap",
                 "tool": tool,
                 "evidence": QUOTE,
-                "blocker": "rebuild" if second == "too_big" else "",
+                "outside": [{"kind": "library", "name": "x"}] if second == "too_big" else [],
             },
         ],
         "gap": "It cannot sort the rows by date.",
@@ -212,7 +212,7 @@ async def test_restricted_documents_stay_with_the_admin(world: _World) -> None:
     )
     admin = await world.run(PROBLEM, _llm(judge=[TOO_BIG]), can_see_restricted=True)
     assert admin.outcome is Outcome.NOT_BRIDGEABLE
-    llm = _llm(judge=[{**TOO_BIG, "verdicts": [{"need": n, "status": "none"} for n in (1, 2)]}])
+    llm = _llm(judge=[{**TOO_BIG, "verdicts": [{"need": n, "fit": "none"} for n in (1, 2)]}])
     staff = await world.run(PROBLEM, llm)
     assert not staff.cached
     assert "It does not sort rows" not in llm.asked[1][1]

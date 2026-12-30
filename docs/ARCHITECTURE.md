@@ -472,7 +472,8 @@ The judge gives every need one verdict, and a fixed rule in `needs_judge.overall
 | No tool has to do with any need | "No RankUno tool solves this right now" |
 | The request is too vague | One question back |
 
-- **Too big needs a reason.** The judge has to name a blocker: a new service, an API key, a new dependency, a new file type or a rebuild. Without one, the gap counts as something a prompt can add.
+- **The code decides what is too big.** The AI only says what a gap needs from outside the tool: a service, an account, a library or a file type. With nothing in that list, a prompt can add it. A service or file type counts only when the user named it, and the page shows the reason.
+- **No randomness.** These AI calls run at temperature 0, so the same request gets the same verdict as far as the model allows.
 - **Proof.** "Covered" needs an exact quote from the tool's documents, and the code looks it up. A limit that is not kept rules out "covered". An answer that breaks these rules is asked for once more, then the run ends without a promise.
 - A rejected card is written once more. If that one fails too, no card is shown. One problem costs at most seven AI calls, and two when no card is needed. An unknown kind of tool adds one call for its run guide.
 - Every AI call books its estimated cost against the day and month caps before it starts and is corrected afterwards (`structured_call.py`).

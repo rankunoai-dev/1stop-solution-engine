@@ -71,7 +71,7 @@ _logger = logging.getLogger(__name__)
 MAX_CARD_TRIES = 2
 
 # Raise this when results saved by older code or prompts must not be used any more.
-_CACHE_VERSION = 3
+_CACHE_VERSION = 4
 
 
 class Outcome(StrEnum):
@@ -94,6 +94,7 @@ class NeedResult(StrictModel):
     tool_name: str | None = None
     evidence: str | None = None
     how: str | None = None
+    reason: str | None = None
 
 
 class ToolGuide(StrictModel):
@@ -330,6 +331,7 @@ class PromptCardPipeline:
                 tool_name=v.tool or None if v.status is not NeedStatus.NONE else None,
                 evidence=v.evidence or None if v.status is NeedStatus.COVERED else None,
                 how=v.how or None if v.status is NeedStatus.COVERED else None,
+                reason=v.reason if v.status is NeedStatus.TOO_BIG else None,
             )
             for v in judgement.verdicts
         ]

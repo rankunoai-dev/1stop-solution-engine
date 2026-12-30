@@ -99,7 +99,12 @@ def test_the_verdicts_decide_the_result(statuses: list[str], expected: Overall) 
     verdicts = []
     for n, item in enumerate(statuses, start=1):
         status, tool = item.split(":")
-        verdicts.append(NeedVerdict.model_validate({"need": n, "status": status, "tool": tool}))
+        verdict = {"need": n, "tool": tool, "fit": "gap"}
+        if status in ("covered", "none"):
+            verdict["fit"] = "does_it" if status == "covered" else "none"
+        if status == "too_big":
+            verdict["outside"] = [{"kind": "service", "name": "Slack"}]
+        verdicts.append(NeedVerdict.model_validate(verdict))
     assert overall(verdicts) is expected
 
 

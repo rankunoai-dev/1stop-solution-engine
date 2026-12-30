@@ -37,6 +37,7 @@ class ScriptedLLM:
     def __init__(self, **replies: list[Any]) -> None:
         self._replies = {role: list(items) for role, items in replies.items()}
         self.asked: list[tuple[str, str]] = []
+        self.temperatures: list[float] = []
 
     @property
     def roles(self) -> list[str]:
@@ -45,7 +46,8 @@ class ScriptedLLM:
     async def count_tokens(self, messages: list[Message]) -> int:
         return 100
 
-    async def stream(self, messages: list[Message], **_: Any) -> AsyncGenerator[Delta, None]:
+    async def stream(self, messages: list[Message], **options: Any) -> AsyncGenerator[Delta, None]:
+        self.temperatures.append(options["temperature"])
         first_line = messages[0].content.splitlines()[0].lower()
         role = next(r for r in ("reader", "judge", "writer", "checker") if r in first_line)
         self.asked.append((role, messages[-1].content))

@@ -32,6 +32,7 @@ export function NeedsList({ needs, goal, limits }: Props) {
                 {need.tool_name} says: “{need.evidence}”
               </p>
             )}
+            {need.reason !== null && <p className="needs__how">{need.reason}</p>}
             {need.how !== null && <p className="needs__how">{need.how}</p>}
           </li>
         ))}

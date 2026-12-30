@@ -24,7 +24,7 @@ const BASE: PromptCardResult = {
   steps: [],
   cached: false,
 }
-const NEED = { text: 'Sort by date', tool_name: 'CSV Cleaner', evidence: null, how: null }
+const NEED = { text: 'Sort by date', tool_name: 'CSV Cleaner', evidence: null, how: null, reason: null }
 
 async function solve(result: Partial<PromptCardResult>) {
   vi.spyOn(client.api, 'solveProblem').mockResolvedValue({ ...BASE, ...result })

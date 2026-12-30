@@ -1,15 +1,15 @@
 """Step 3 of the prompt card pipeline: can our tools meet each need? (R2.2, D-31).
 
-The AI gives one verdict per need.  A "yes" must quote the tool's documents, and the
-code looks the quote up, so the AI cannot promise what no document says.  The code then
-turns the verdicts into one result; the AI does not choose it.
+The AI only states facts per need: a tool does it, there is a gap, or no tool fits, and
+what the gap needs from outside the tool.  A "yes" must quote the tool's documents, and
+the code looks the quote up.  The code decides what is too big and what the result is.
 """
 
 from __future__ import annotations
 
 import re
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
@@ -39,26 +39,51 @@ class NeedStatus(StrEnum):
     NONE = "none"
 
 
-class Blocker(StrEnum):
-    """What makes a gap too big for a prompt."""
+class Fit(StrEnum):
+    """What the AI says about one need."""
 
-    NOTHING = ""
-    NEW_SERVICE = "new_service"
-    API_KEY = "api_key"
-    NEW_DEPENDENCY = "new_dependency"
-    NEW_FILE_TYPE = "new_file_type"
-    REBUILD = "rebuild"
+    DOES_IT = "does_it"
+    GAP = "gap"
+    NONE = "none"
+
+
+class Outside(StrictModel):
+    """Something the tool would need that it does not have today."""
+
+    kind: Literal["service", "account", "library", "file_type"]
+    name: Text
 
 
 class NeedVerdict(StrictModel):
-    """The verdict on one need."""
+    """What the AI says about one need.  ``status`` is worked out from it by code."""
 
     need: int
-    status: NeedStatus
     tool: Text = ""
+    change: Text = ""
+    outside: list[Outside] = Field(default_factory=list)
+    fit: Fit
     evidence: Text = ""
     how: Text = ""
-    blocker: Blocker = Blocker.NOTHING
+
+    @property
+    def status(self) -> NeedStatus:
+        """Return the verdict.  A gap is too big only when something from outside is needed."""
+        if self.fit is Fit.DOES_IT:
+            return NeedStatus.COVERED
+        if self.fit is Fit.NONE:
+            return NeedStatus.NONE
+        return NeedStatus.TOO_BIG if self.outside else NeedStatus.PROMPT
+
+    @property
+    def reason(self) -> str:
+        """Return in plain words why the gap is too big."""
+        words = {
+            "service": "a connection to {}",
+            "account": "an account or key for {}",
+            "library": "{} to be installed",
+            "file_type": "support for {} files",
+        }
+        return "Needs " + " and ".join(words[o.kind].format(o.name) for o in self.outside)
 
 
 class LimitVerdict(StrictModel):
@@ -108,45 +133,57 @@ def _plain(text: str) -> str:
 
 
 def _problems(
-    judgement: Judgement, needs: int, limits: int, tools: dict[str, ToolResources]
+    judgement: Judgement, request: str, needs: int, limits: int, tools: dict[str, ToolResources]
 ) -> list[str]:
     """Return what is wrong with the answer, as far as code can tell."""
     problems = []
     if sorted(v.need for v in judgement.verdicts) != list(range(1, needs + 1)):
         problems.append(f"Give exactly one verdict for each of the needs 1 to {needs}.")
-    if sorted(v.limit for v in judgement.limits) != list(range(1, limits + 1)):
+    kept = {v.limit: v.kept for v in judgement.limits}
+    if any(n not in kept for n in range(1, limits + 1)):
         problems.append(f"Say for each of the {limits} limits whether it is kept.")
-    broken = [str(v.limit) for v in judgement.limits if not v.kept]
-    if broken and all(v.status is NeedStatus.COVERED for v in judgement.verdicts):
+    broken = [str(n) for n in range(1, limits + 1) if kept.get(n) is False]
+    if broken and all(v.fit is Fit.DOES_IT for v in judgement.verdicts):
         problems.append(
-            f"Limit {', '.join(broken)} is not kept, so the need that breaks it is not covered."
+            f"Limit {', '.join(broken)} is not kept, so the need that breaks it is not 'does_it'."
         )
     for verdict in judgement.verdicts:
-        if verdict.status is NeedStatus.TOO_BIG and verdict.blocker is Blocker.NOTHING:
-            problems.append(
-                f"Need {verdict.need}: name the blocker that makes it too big. If there is none,"
-                " it is 'prompt'."
-            )
-        if verdict.status is NeedStatus.PROMPT and verdict.blocker is not Blocker.NOTHING:
-            problems.append(f"Need {verdict.need}: with a blocker it is 'too_big'.")
-        # A need that is too big may belong to no tool at all.
-        nameless = verdict.status is NeedStatus.TOO_BIG and not verdict.tool
-        if verdict.status is NeedStatus.NONE or nameless:
-            continue
-        tool = tools.get(verdict.tool)
-        if tool is None:
-            problems.append(f"Need {verdict.need}: there is no tool called '{verdict.tool}'.")
-        elif verdict.status is NeedStatus.COVERED:
-            quote = _plain(verdict.evidence)
-            known = _plain(f"{tool.text}\n{tool.facts.card.model_dump_json()}")
-            if not quote or quote not in known:
-                problems.append(
-                    f"Need {verdict.need}: the evidence is not an exact quote from the documents"
-                    f" of {verdict.tool}. Quote them word for word, or do not call it covered."
-                )
+        problems += _verdict_problems(verdict, request, tools)
     if any(v.status is NeedStatus.PROMPT for v in judgement.verdicts) and not judgement.gap:
         problems.append("Say in 'gap' what exactly is missing.")
     return problems
+
+
+def _verdict_problems(
+    verdict: NeedVerdict, request: str, tools: dict[str, ToolResources]
+) -> list[str]:
+    if verdict.fit is Fit.NONE:
+        return []
+    start = f"Need {verdict.need}:"
+    # The user names the service or file type. One that only the AI thought of is a guess.
+    guessed = [
+        o.name
+        for o in verdict.outside
+        if o.kind in ("service", "file_type") and _plain(o.name) not in _plain(request)
+    ]
+    if verdict.fit is Fit.GAP and guessed:
+        return [
+            f"{start} the user never mentions {', '.join(guessed)}. Remove it from 'outside', or"
+            " name it with the user's word."
+        ]
+    if verdict.status is NeedStatus.TOO_BIG and not verdict.tool:
+        return []  # It may belong to no tool at all.
+    tool = tools.get(verdict.tool)
+    if tool is None:
+        return [f"{start} there is no tool called '{verdict.tool}'."]
+    if verdict.fit is Fit.DOES_IT:
+        quote = _plain(verdict.evidence)
+        if not quote or quote not in _plain(f"{tool.text}\n{tool.facts.card.model_dump_json()}"):
+            return [
+                f"{start} the evidence is not an exact quote from the documents of {verdict.tool}."
+                " Quote them word for word, or do not say 'does_it'."
+            ]
+    return []
 
 
 async def judge_needs(
@@ -192,7 +229,7 @@ async def judge_needs(
         except BadReplyError as exc:
             problems = [str(exc)]
             continue
-        problems = _problems(judgement, needs, limits, tools)
+        problems = _problems(judgement, request, needs, limits, tools)
         if not problems:
             judgement.verdicts.sort(key=lambda v: v.need)
             return judgement

@@ -259,6 +259,7 @@ export interface NeedResult {
   tool_name: string | null
   evidence: string | null
   how: string | null
+  reason: string | null
 }
 export interface PromptCardResult {
   outcome: SolveOutcome

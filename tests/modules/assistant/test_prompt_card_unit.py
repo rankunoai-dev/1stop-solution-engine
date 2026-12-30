@@ -35,8 +35,9 @@ BAD = {"ok": False, "problems": ["Which column?"]}
 def _judged(status: str, **changes: Any) -> dict[str, Any]:
     quote = "`clean.py` is the whole tool" if status == "covered" else ""
     tool = "" if status == "none" else "CSV Cleaner"
-    verdict = {"need": 1, "status": status, "tool": tool, "evidence": quote, "how": ""}
-    verdict["blocker"] = "new_service" if status == "too_big" else ""
+    fit = {"covered": "does_it", "none": "none"}.get(status, "gap")
+    outside = [{"kind": "library", "name": "pandas"}] if status == "too_big" else []
+    verdict = {"need": 1, "fit": fit, "tool": tool, "evidence": quote, "outside": outside}
     return {
         "verdicts": [{**verdict, **changes}],
         "gap": "No sorting." if status == "prompt" else "",
@@ -46,6 +47,7 @@ def _judged(status: str, **changes: Any) -> dict[str, Any]:
 
 SMALL, TOO_BIG = _judged("prompt"), _judged("too_big")
 COVERED, NOTHING = _judged("covered"), _judged("none")
+GUESS = [{"kind": "service", "name": "Slack"}]
 INVENTED = _judged("covered", evidence="It sorts rows by any column.")
 
 
@@ -93,6 +95,9 @@ class _Pipeline:
         monkeypatch.setattr(PersistedSpendGuard, "settle", settle)
 
     async def run(self, **replies: list[Any]) -> PromptCardResult:
+        return await self.run_with(ScriptedLLM(**{"reader": [CLEAR], **replies}))
+
+    async def run_with(self, llm: ScriptedLLM) -> PromptCardResult:
         @asynccontextmanager
         async def connect() -> AsyncGenerator[Any, None]:
             yield MagicMock()
@@ -100,7 +105,7 @@ class _Pipeline:
         pipeline = PromptCardPipeline(
             connect=connect,
             embedder=WordEmbedder(),
-            make_provider=lambda: ScriptedLLM(**{"reader": [CLEAR], **replies}),
+            make_provider=lambda: llm,
             settings=OneStopSettings(_env_file=None),
         )
         return await pipeline.run("Sort the rows", space_id=uuid.UUID(int=1))
@@ -121,8 +126,8 @@ def pipeline(monkeypatch: pytest.MonkeyPatch) -> _Pipeline:
         ({"judge": [TOO_BIG]}, Outcome.NOT_BRIDGEABLE),
         ({"judge": [INVENTED, TOO_BIG]}, Outcome.NOT_BRIDGEABLE),
         ({"judge": [_judged("too_big", tool="")]}, Outcome.NO_MATCH),
-        ({"judge": [_judged("too_big", blocker="")] * 2}, Outcome.FAILED),
-        ({"judge": [_judged("prompt", blocker="api_key")] * 2}, Outcome.FAILED),
+        ({"judge": [_judged("prompt", outside=GUESS), TOO_BIG]}, Outcome.NOT_BRIDGEABLE),
+        ({"judge": [_judged("prompt", outside=GUESS)] * 2}, Outcome.FAILED),
         ({"judge": [INVENTED, INVENTED]}, Outcome.FAILED),
         ({"judge": [_judged("prompt", tool="Magic"), "no json"]}, Outcome.FAILED),
         ({"judge": [_judged("prompt", need=2), {**SMALL, "gap": ""}]}, Outcome.FAILED),
@@ -164,6 +169,17 @@ async def test_no_tool_found_needs_no_judge(pipeline: _Pipeline) -> None:
     result = await pipeline.run()
     assert result.outcome is Outcome.NO_MATCH
     assert [n.status for n in result.needs] == ["none"]
+
+
+async def test_the_user_sees_why_it_is_too_big(pipeline: _Pipeline) -> None:
+    result = await pipeline.run(judge=[TOO_BIG])
+    assert result.needs[0].reason == "Needs pandas to be installed"
+
+
+async def test_verdicts_are_asked_without_randomness(pipeline: _Pipeline) -> None:
+    llm = ScriptedLLM(reader=[CLEAR], judge=[TOO_BIG])
+    await pipeline.run_with(llm)
+    assert llm.temperatures == [0, 0]
 
 
 async def test_the_user_sees_the_proof(pipeline: _Pipeline) -> None:

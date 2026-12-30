@@ -31,7 +31,7 @@ Connect = Callable[[], AbstractAsyncContextManager[AsyncConnection]]
 """Opens a connection in a transaction that commits at the end."""
 
 _PROMPTS_DIR = Path(__file__).parent / "prompts"
-_TEMPERATURE = 0.2
+_TEMPERATURE = 0.0
 
 # A busy AI is asked again after a pause, so the user waits a little instead of starting over.
 _MAX_WAIT_SECONDS = 90.0
