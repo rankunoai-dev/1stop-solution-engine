@@ -1,0 +1,16 @@
+{
+  "name": "Link Checker",
+  "summary": "Finds broken links on a website",
+  "maintainer_email": "maintainer@example.com",
+  "card": {
+    "problem": "Broken links hurt visitors and rankings and are hard to find by hand.",
+    "inputs": "The address of a website.",
+    "outputs": "A CSV file with every broken link, its page and the error code.",
+    "how_to_run": "node check.js https://example.com",
+    "stack": "Node.js 20",
+    "entry_points": ["node check.js https://example.com"],
+    "capabilities": ["Find broken links", "Show the page and error code", "Save the list as CSV"],
+    "guardrails": ["Never send more than two requests per second."],
+    "limitations": ["Does not repair links", "Cannot open pages behind a login"]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "CSV Cleaner",
+  "summary": "Tidies a CSV file",
+  "maintainer_email": "maintainer@example.com",
+  "card": {
+    "problem": "CSV exports often have repeated rows and stray spaces.",
+    "inputs": "One CSV file.",
+    "outputs": "A clean copy of the CSV file and a line with the row counts.",
+    "how_to_run": "python clean.py input.csv output.csv",
+    "stack": "Python 3.11",
+    "entry_points": ["python clean.py input.csv output.csv"],
+    "capabilities": ["Remove duplicate rows", "Trim extra spaces", "Remove empty rows", "Rename column headers"],
+    "guardrails": ["Never change the input file."],
+    "limitations": ["Cannot read Excel workbooks", "Does not merge files", "Does not sort rows"]
+  }
+}

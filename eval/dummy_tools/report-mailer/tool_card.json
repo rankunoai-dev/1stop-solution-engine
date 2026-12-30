@@ -1,0 +1,16 @@
+{
+  "name": "Report Mailer",
+  "summary": "Emails a weekly PDF report",
+  "maintainer_email": "maintainer@example.com",
+  "card": {
+    "problem": "Sending the same traffic report to clients every week takes time.",
+    "inputs": "Traffic numbers and a config.yaml file.",
+    "outputs": "A PDF report sent by email.",
+    "how_to_run": "docker run --env-file .env report-mailer",
+    "stack": "Docker",
+    "entry_points": ["docker run --env-file .env report-mailer"],
+    "capabilities": ["Build a weekly PDF report", "Email the report", "Add the client logo"],
+    "guardrails": ["Never email people who are not in config.yaml."],
+    "limitations": ["Does not post to Slack or Teams"]
+  }
+}

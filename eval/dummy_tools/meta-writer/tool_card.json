@@ -1,0 +1,16 @@
+{
+  "name": "Meta Writer",
+  "summary": "Writes page titles and meta descriptions",
+  "maintainer_email": "maintainer@example.com",
+  "card": {
+    "problem": "Writing page titles and meta descriptions one by one is slow.",
+    "inputs": "A list of web pages with their main keyword.",
+    "outputs": "A table with the page title and the meta description of every page.",
+    "how_to_run": "Attach SKILL.md to a new Claude chat and paste the list of pages.",
+    "stack": "Claude skill",
+    "entry_points": ["SKILL.md"],
+    "capabilities": ["Write page titles", "Write meta descriptions", "Keep to the length limits"],
+    "guardrails": ["Never invent facts about a page."],
+    "limitations": ["English only", "Does not publish to the website"]
+  }
+}
