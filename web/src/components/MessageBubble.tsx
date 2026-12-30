@@ -1,5 +1,7 @@
 import { SafeMarkdown } from './SafeMarkdown'
-import type { CitationItem } from '../api/types'
+import { AgentSteps } from './AgentSteps'
+import { PlanCard } from './PlanCard'
+import type { AgentActivity, CitationItem, Plan } from '../api/types'
 
 interface Props {
   role: 'user' | 'assistant'
@@ -11,6 +13,8 @@ interface Props {
   capReached?: boolean
   capScope?: string | null
   citations?: CitationItem[]
+  plan?: Plan | null
+  activity?: AgentActivity[]
 }
 
 function capMessage(scope: string | null | undefined): string {
@@ -34,6 +38,8 @@ export function MessageBubble({
   capReached = false,
   capScope = null,
   citations = [],
+  plan = null,
+  activity = [],
 }: Props) {
   const cls = [
     'message-bubble',
@@ -41,6 +47,7 @@ export function MessageBubble({
     isError ? 'message-bubble--error' : '',
     abstained ? 'message-bubble--abstain' : '',
     capReached ? 'message-bubble--cap' : '',
+    plan !== null ? 'message-bubble--plan' : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -53,14 +60,17 @@ export function MessageBubble({
           <span className="message-bubble__status">{statusLabel}</span>
         )}
       </div>
+      {activity.length > 0 && <AgentSteps activity={activity} working={pending} />}
       <div className="message-bubble__text">
-        {abstained && (
+        {abstained && text === '' && (
           <span className="message-bubble__abstain-label">No relevant sources found.</span>
         )}
         {capReached && (
           <span className="message-bubble__cap-label">{capMessage(capScope)}</span>
         )}
-        {!abstained && !capReached && role === 'assistant' ? (
+        {plan !== null ? (
+          <PlanCard plan={plan} />
+        ) : !capReached && role === 'assistant' ? (
           <SafeMarkdown text={text} citations={citations} />
         ) : (
           text

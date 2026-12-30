@@ -1233,224 +1233,134 @@
   color: var(--color-text-muted);
 }
 
-/* ─── Solve a problem (prompt card) ──────────────────────────── */
-.solve-page {
-  width: 100%;
-  max-width: 780px;
-  margin: 0 auto;
-  padding: var(--space-6);
-}
-
-.solve-form {
-  margin: var(--space-5) 0 var(--space-6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.solve-form__text {
-  resize: vertical;
-  font-size: 1rem;
-}
-
-.solve-form__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.solve-form__tool {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.solve-page__result:focus {
-  outline: none;
-}
-
-.solve-result {
-  border-top: 1px solid var(--color-border);
-  padding-top: var(--space-6);
-}
-
-.solve-result__title {
-  font-size: 1.5rem;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-  text-wrap: balance;
-}
-
-.solve-result__why {
-  margin-top: var(--space-2);
-  max-width: 65ch;
-}
-
-.needs {
-  margin: var(--space-5) 0 var(--space-6);
-}
-
-.needs h3 {
-  font-size: 1.0625rem;
-  margin-bottom: var(--space-1);
-}
-
-.needs__list {
-  list-style: none;
-  margin-top: var(--space-3);
-}
-
-.needs__item {
-  --need-color: var(--color-text-muted);
-  padding: var(--space-3) 0 var(--space-3) var(--space-4);
-  border-left: 4px solid var(--need-color);
-}
-
-.needs__item + .needs__item {
-  margin-top: var(--space-2);
-}
-
-.needs__item--covered { --need-color: var(--color-success); }
-.needs__item--prompt { --need-color: var(--color-accent); }
-.needs__item--too_big { --need-color: var(--color-warning); }
-
-.needs__row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-4);
-}
-
-.needs__text {
-  font-weight: 500;
-}
-
-.needs__status {
-  font-weight: 600;
-  color: var(--need-color);
-}
-
-.needs__proof,
-.needs__limits {
+/* ─── Chat agent: what it does, and its plan ─────────────────── */
+.agent-steps {
+  margin-bottom: var(--space-3);
+  font-size: 0.875rem;
   color: var(--color-text-muted);
 }
 
-.needs__limits {
-  margin-top: var(--space-3);
+.agent-steps summary {
+  width: fit-content;
+  cursor: pointer;
 }
 
-.needs__proof,
-.needs__how {
+.agent-steps ol {
+  list-style: none;
+  margin-top: var(--space-1);
+}
+
+.agent-steps li {
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border-left: 2px solid var(--color-border);
+}
+
+.agent-steps li[aria-current] {
+  border-left-color: var(--color-accent);
+  color: var(--color-text);
+}
+
+.message-bubble--plan {
+  width: 100%;
+}
+
+.message-bubble--plan .message-bubble__text {
+  white-space: normal;
+}
+
+.plan__goal {
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.plan__steps {
+  list-style: none;
+  margin-top: var(--space-4);
+}
+
+.plan__step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-bottom: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.plan__number {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--color-accent-light);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.plan__title {
+  font-size: 1rem;
+  line-height: 28px;
+}
+
+.plan__who,
+.plan__note {
+  color: var(--color-text-muted);
+}
+
+.plan__step p,
+.plan__open p {
   margin-top: var(--space-1);
   max-width: 65ch;
 }
 
-.solve-part {
-  margin-bottom: var(--space-6);
-  max-width: 68ch;
-  overflow-wrap: anywhere;
-}
-
-.solve-part h3,
-.prompt-card h3 {
-  font-size: 1.0625rem;
-  margin-bottom: var(--space-1);
-}
-
-.solve-part__hint {
-  color: var(--color-text-muted);
-}
-
-.solve-steps,
-.solve-checks {
-  padding-left: var(--space-5);
-}
-
-.solve-steps li,
-.solve-checks li {
+.plan__step .btn {
   margin-top: var(--space-2);
 }
 
-.solve-command {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-surface-alt);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-}
-
-.solve-command code {
-  font-family: var(--font-mono);
-  white-space: pre-wrap;
-}
-
-.solve-ending {
-  margin-top: var(--space-4);
-}
-
-.solve-checklist {
-  list-style: none;
-  margin-top: var(--space-2);
-}
-
-.solve-checklist label {
-  display: flex;
-  gap: var(--space-3);
-  padding: var(--space-2) 0;
-  cursor: pointer;
-}
-
-.solve-checklist input {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  margin-top: 3px;
-  accent-color: var(--color-accent);
-}
-
-.solve-checklist .is-done {
-  color: var(--color-text-muted);
-}
-
-/* The one thing the user takes away, so it looks like an object of its own. */
-.prompt-card {
-  margin-bottom: var(--space-6);
+.plan__prompt {
+  margin-top: var(--space-3);
   background: var(--color-surface);
   border: 2px solid var(--color-accent);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
-.prompt-card__head {
+.plan__prompt-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
   background: var(--color-accent-light);
+  font-weight: 600;
 }
 
-.prompt-card__text {
-  max-height: 460px;
+.plan__prompt-head .btn {
+  margin-top: 0;
+}
+
+.plan__prompt-text {
+  max-height: 320px;
   overflow: auto;
-  padding: var(--space-5);
+  padding: var(--space-4);
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.6;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
-.prompt-card__text:focus-visible {
+.plan__prompt-text:focus-visible {
   outline: 2px solid var(--color-border-focus);
   outline-offset: -2px;
+}
+
+.plan__open {
+  margin-bottom: var(--space-3);
+  padding-left: var(--space-4);
+  border-left: 4px solid var(--color-warning);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {

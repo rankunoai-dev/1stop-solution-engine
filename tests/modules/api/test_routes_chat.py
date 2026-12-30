@@ -106,13 +106,13 @@ class TestChatRequestSchema:
         """The 'model' field no longer exists; extra fields should be rejected."""
         token, csrf = await _login(client, db_conn, "schema_test@test.com")
 
-        # Mock answer_stream to avoid hitting Ollama
+        # Mock agent_stream to avoid hitting Ollama
         async def _fake_stream(*args, **kwargs):  # type: ignore[no-untyped-def]
             from src.modules.assistant.events import DoneEvent, encode_sse  # noqa: PLC0415
 
             yield encode_sse(DoneEvent())
 
-        with patch("src.modules.api.routes_chat.answer_stream", _fake_stream):
+        with patch("src.modules.api.routes_chat.agent_stream", _fake_stream):
             resp = await client.post(
                 "/api/v1/chat",
                 json={"message": "hi", "model": "gpt-4"},
@@ -132,7 +132,7 @@ class TestChatRequestSchema:
 
             yield encode_sse(DoneEvent())
 
-        with patch("src.modules.api.routes_chat.answer_stream", _fake_stream):
+        with patch("src.modules.api.routes_chat.agent_stream", _fake_stream):
             resp = await client.post(
                 "/api/v1/chat",
                 json={"message": "hi"},

@@ -10,6 +10,7 @@ const CARD_FIELDS = [
   { key: 'problem', label: 'Problem' },
   { key: 'inputs', label: 'Inputs' },
   { key: 'outputs', label: 'Outputs' },
+  { key: 'link', label: 'Link that users open (https://…)' },
   { key: 'how_to_run', label: 'How to Run' },
   { key: 'stack', label: 'Stack' },
   { key: 'entry_points', label: 'Entry points (one per line)' },

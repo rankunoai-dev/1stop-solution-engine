@@ -1,4 +1,4 @@
-"""Answer generation pipeline (R1.12, ARCHITECTURE §8.1).
+"""Answer generation pipeline (R1.12, ARCHITECTURE §8.1), used with ``CHAT_MODE=workflow``.
 
 Ten-step pipeline:
   1-2  Emit status:searching; save the question
@@ -20,10 +20,12 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -66,6 +68,7 @@ from src.modules.platform.tables import (
     t_tools,
 )
 from src.modules.retrieval.hybrid import (
+    ChunkMatch,
     RetrievalParams,
     discussed_chunks,
     hybrid_search,
@@ -81,7 +84,7 @@ from src.modules.retrieval.ranking import (
     rank_chunks,
 )
 
-__all__ = ["answer_stream", "build_provider", "is_answering"]
+__all__ = ["answer_stream", "answering", "build_provider", "is_answering"]
 
 _logger = logging.getLogger(__name__)
 
@@ -120,6 +123,16 @@ class _CachedChunk:
 # Conversations whose answer is being written now.  Kept in memory: the app runs as
 # one process, and after a restart no answer is being written.
 _answering: set[uuid.UUID] = set()
+
+
+@contextmanager
+def answering(conversation_id: uuid.UUID) -> Iterator[None]:
+    """Mark the conversation as being answered while the block runs."""
+    _answering.add(conversation_id)
+    try:
+        yield
+    finally:
+        _answering.discard(conversation_id)
 
 
 def is_answering(conversation_id: uuid.UUID) -> bool:
@@ -536,8 +549,9 @@ async def _save_answer(
     input_tokens: int,
     output_tokens: int,
     cost: Decimal,
-    cited_chunks: Sequence[ScoredChunk | _CachedChunk],
+    cited_chunks: Sequence[ScoredChunk | ChunkMatch | _CachedChunk],
     cited_labels: list[int] | None = None,
+    details: dict[str, Any] | None = None,
 ) -> uuid.UUID:
     """Save the answer and one citation row per cited chunk, with its ``[n]`` label."""
     assistant_msg_id = uuid.uuid4()
@@ -552,6 +566,7 @@ async def _save_answer(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost_usd=cost,
+            details=details,
             created_at=sa.text("clock_timestamp()"),
         )
     )

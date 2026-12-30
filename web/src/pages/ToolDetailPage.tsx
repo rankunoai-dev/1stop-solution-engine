@@ -43,9 +43,6 @@ export function ToolDetailPage() {
               <Link to={`/chat?tool=${tool.id}`} className="btn btn--primary">
                 Chat about {tool.name}
               </Link>
-              <Link to={`/solve?tool=${tool.id}`} className="btn btn--secondary">
-                Adapt it to my problem
-              </Link>
               <Link to="/tools" className="btn btn--secondary">
                 ← All tools
               </Link>

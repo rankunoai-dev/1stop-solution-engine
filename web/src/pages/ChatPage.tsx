@@ -161,7 +161,7 @@ export function ChatPage() {
         )}
         <div className="chat-messages">
           {messages.length === 0 && pending === null && (
-            <div className="chat-empty">Ask anything about RankUno tools.</div>
+            <div className="chat-empty">Ask about a RankUno tool, or say what you want to get done.</div>
           )}
           {messages.map((m) => (
             <div key={m.id} className="chat-message-group">
@@ -172,6 +172,8 @@ export function ChatPage() {
                 capReached={m.capReached}
                 capScope={m.capScope}
                 citations={m.citations}
+                plan={m.plan}
+                activity={m.activity}
               />
               {m.emptyScope !== null && (
                 <p className="chat-scope-hint">
@@ -198,6 +200,8 @@ export function ChatPage() {
               capReached={pending.capReached}
               capScope={pending.capScope}
               citations={pending.citations}
+              plan={pending.plan}
+              activity={pending.activity}
             />
           )}
           {failed !== null && pending === null && (
@@ -220,7 +224,7 @@ export function ChatPage() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask about a RankUno tool… (Enter to send, Shift+Enter for newline)"
+            placeholder="Ask a question or describe a job… (Enter to send, Shift+Enter for a new line)"
             rows={1}
             disabled={sending}
           />

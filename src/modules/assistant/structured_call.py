@@ -1,6 +1,6 @@
 """One AI call that must answer with JSON of a fixed shape, within the spend caps.
 
-Every step of the prompt card pipeline goes through here.  The estimated cost is
+Every step of the chat agent goes through here.  The estimated cost is
 booked before the call and corrected after it, and no database connection is held
 while the AI writes, as in the chat.
 """
@@ -21,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.core.errors import ProviderBusyError, ToolExecutionError
-from src.integrations.llm.base import LLMProvider, Message
+from src.integrations.llm.base import LLMProvider, Message, Usage
 from src.integrations.llm.pricing import cost_usd
 from src.modules.platform.spend import PersistedSpendGuard
 
@@ -36,7 +36,7 @@ _TEMPERATURE = 0.0
 # A busy AI is asked again after a pause, so the user waits a little instead of starting over.
 _MAX_WAIT_SECONDS = 90.0
 _DEFAULT_WAIT_SECONDS = 10.0
-_TAG_RE = re.compile(r"<(?=\s*/?\s*(?:problem|doc|tool|card|findings)\b)", re.IGNORECASE)
+_TAG_RE = re.compile(r"<(?=\s*/?\s*(?:request|earlier|tool|doc|result|rejected)\b)", re.IGNORECASE)
 
 ReplyT = TypeVar("ReplyT", bound=BaseModel)
 
@@ -65,6 +65,7 @@ class StructuredLLM:
         provider_name: Name used for the price table and the spend page.
         model_name: Model used for the price table and the spend page.
         session_id: Login session that the cost belongs to.
+        conversation_id: Chat that the cost belongs to.
     """
 
     def __init__(
@@ -76,6 +77,7 @@ class StructuredLLM:
         provider_name: str,
         model_name: str,
         session_id: uuid.UUID | None = None,
+        conversation_id: uuid.UUID | None = None,
     ) -> None:
         """Keep what every call needs."""
         self._provider = provider
@@ -84,18 +86,19 @@ class StructuredLLM:
         self._provider_name = provider_name
         self._model_name = model_name
         self._session_id = session_id
+        self._conversation_id = conversation_id
+        self.spent = Usage(input_tokens=0, output_tokens=0, cost_usd=Decimal("0"))
 
     async def ask(
-        self, system: str, user: str, reply: type[ReplyT], *, purpose: str, max_tokens: int
-    ) -> ReplyT:
-        """Return the AI's answer as a *reply* object.
+        self, messages: list[Message], reply: type[ReplyT], *, purpose: str, max_tokens: int
+    ) -> tuple[ReplyT, str]:
+        """Return the AI's answer as a *reply* object, and as the text it wrote.
 
         Raises:
             CapExceededError: A spend cap or the kill switch blocks the call.
             IntegrationError: The provider failed; nothing is charged.
             BadReplyError: The answer does not fit *reply*; it is charged.
         """
-        messages = [Message(role="system", content=system), Message(role="user", content=user)]
         estimate = cost_usd(
             self._provider_name,
             self._model_name,
@@ -113,6 +116,7 @@ class StructuredLLM:
                 output_tokens=0,
                 cost=estimate,
                 session_id=self._session_id,
+                conversation_id=self._conversation_id,
             )
 
         try:
@@ -121,6 +125,11 @@ class StructuredLLM:
         except Exception as exc:
             await self._settle(call_id, 0, 0, Decimal("0"), error=str(exc)[:500])
             raise
+        self.spent = Usage(
+            input_tokens=self.spent.input_tokens + usage.input_tokens,
+            output_tokens=self.spent.output_tokens + usage.output_tokens,
+            cost_usd=self.spent.cost_usd + usage.cost_usd,
+        )
 
         try:
             parsed = _parse(text, reply)
@@ -130,7 +139,7 @@ class StructuredLLM:
             )
             raise
         await self._settle(call_id, usage.input_tokens, usage.output_tokens, usage.cost_usd)
-        return parsed
+        return parsed, text
 
     async def _answer_when_free(self, messages: list[Message], max_tokens: int) -> str:
         """Return the whole answer; wait and ask again while the AI is busy."""

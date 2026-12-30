@@ -16,6 +16,7 @@ add no Python-side behaviour:
 
 Migration history:
 - 0001: all platform tables (R0.1 – R0.8)
+- 0007: message_details — adds ``details`` to ``messages``
 - 0002: session_link — adds ``session_id`` FK to ``llm_calls`` (R0.9)
 - 0003: knowledge tables (tools, documents, chunks, …) — R1
 """
@@ -823,6 +824,7 @@ t_messages = sa.Table(
     sa.Column("input_tokens", sa.Integer()),
     sa.Column("output_tokens", sa.Integer()),
     sa.Column("cost_usd", sa.Numeric(precision=10, scale=8)),
+    sa.Column("details", postgresql.JSONB()),
     sa.Column(
         "created_at",
         sa.DateTime(timezone=True),

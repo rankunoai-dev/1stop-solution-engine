@@ -32,11 +32,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import current_user, get_db_conn, streaming_user
+from src.modules.assistant.agent_chat import agent_stream
 from src.modules.assistant.answer import answer_stream, is_answering
 from src.modules.assistant.events import ErrorEvent, encode_sse
 from src.modules.platform.auth import UserRow
 from src.modules.platform.db import get_engine
 from src.modules.platform.rate_limit import check_and_increment
+from src.modules.platform.settings import ChatMode, get_onestop_settings
 from src.modules.platform.tables import (
     t_chunks,
     t_citations,
@@ -177,6 +179,21 @@ async def chat(
                 if sess_row is not None:
                     session_id = uuid.UUID(str(sess_row))  # type: ignore[unreachable]
 
+            if get_onestop_settings().chat_mode is ChatMode.AGENT:
+                # The agent opens its own short connections.
+                await conn.commit()
+                await conn.close()
+                async for event in agent_stream(
+                    request.message,
+                    request.conversation_id,
+                    request.scope_tool_id,
+                    user.id,
+                    session_id=session_id,
+                    is_admin=user.role == "admin",
+                ):
+                    yield event
+                return
+
             async for event in answer_stream(
                 conn,
                 request.message,
@@ -268,6 +285,7 @@ async def get_conversation(
         Dict with ``id``, ``channel``, ``answer_state`` (``done``,
         ``in_progress`` or ``failed``) and ``messages`` (each with
         ``id``, ``role``, ``content``, ``abstained``, ``cache_hit``,
+        ``plan``, ``activity``,
         ``created_at``, ``citations``).
 
     Raises:
@@ -302,6 +320,7 @@ async def get_conversation(
             t_messages.c.abstained,
             t_messages.c.cache_hit,
             t_messages.c.created_at,
+            t_messages.c.details,
         )
         .where(t_messages.c.conversation_id == conversation_id)
         .order_by(t_messages.c.created_at.asc())
@@ -356,6 +375,8 @@ async def get_conversation(
             "content": row["content"],
             "abstained": row["abstained"],
             "cache_hit": row["cache_hit"],
+            "plan": (row["details"] or {}).get("plan"),
+            "activity": (row["details"] or {}).get("activity", []),
             "created_at": row["created_at"].isoformat() if row["created_at"] else None,
             "citations": citations_by_msg.get(str(row["id"]), []),
         }

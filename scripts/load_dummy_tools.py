@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load the dummy tools into the app's database, to show the prompt card screen.
+"""Load the dummy tools into the app's database, to show the chat agent.
 
     python scripts/load_dummy_tools.py
 

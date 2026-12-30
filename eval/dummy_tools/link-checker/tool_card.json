@@ -6,6 +6,7 @@
     "problem": "Broken links hurt visitors and rankings and are hard to find by hand.",
     "inputs": "The address of a website.",
     "outputs": "A CSV file with every broken link, its page and the error code.",
+    "link": "https://example.com/tools/link-checker",
     "how_to_run": "node check.js https://example.com",
     "stack": "Node.js 20",
     "entry_points": ["node check.js https://example.com"],

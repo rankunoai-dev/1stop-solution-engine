@@ -1,7 +1,7 @@
 """Load the dummy tools of ``eval/dummy_tools`` into a database.
 
 The documents go through the real chunker and the cards through the real approval,
-so the prompt card pipeline sees the same data as for a tool from GitHub.
+so the chat agent sees the same data as for a tool from GitHub.
 """
 
 from __future__ import annotations

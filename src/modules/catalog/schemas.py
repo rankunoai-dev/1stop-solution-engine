@@ -30,6 +30,11 @@ class ToolCard(StrictModel):
     problem: str = Field(default="", description="What problem this tool solves.")
     inputs: str = Field(default="", description="What inputs it accepts.")
     outputs: str = Field(default="", description="What it produces.")
+    link: str = Field(
+        default="",
+        pattern=r"^(https://\S+)?$",
+        description="Address where users open the tool. It must start with https://.",
+    )
     how_to_run: str = Field(default="", description="Step-by-step guide to running it.")
     stack: str = Field(default="", description="Technology stack (e.g. Python 3.11).")
     entry_points: list[str] = Field(

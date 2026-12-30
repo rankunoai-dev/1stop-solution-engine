@@ -95,6 +95,8 @@ export interface ConversationMessage {
   cache_hit: boolean
   created_at: string | null
   citations: CitationItem[]
+  plan?: Plan | null
+  activity?: AgentActivity[]
 }
 
 export interface ConversationDetail {
@@ -110,6 +112,8 @@ export interface ConversationDetail {
 // Chat SSE events
 export type SSEEvent =
   | { type: 'status'; state: string; conversation_id: string }
+  | { type: 'step'; kind: string; text: string; conversation_id: string }
+  | { type: 'plan'; plan: Plan; conversation_id: string }
   | { type: 'sources'; items: SourceItem[]; conversation_id: string }
   | {
       type: 'citation'
@@ -235,47 +239,34 @@ export interface AuditRow {
   detail: Record<string, unknown>
 }
 
-// Prompt card
-export type SolveOutcome =
-  | 'run_guide'
-  | 'prompt_card'
-  | 'not_bridgeable'
-  | 'no_match'
-  | 'unclear'
-  | 'cap_reached'
-  | 'failed'
-export interface PromptCard {
-  context: string
-  gap: string
-  guardrails: string[]
-  ask: string
-  files_to_read: string[]
-  verification: string[]
-}
-export type NeedStatus = 'covered' | 'prompt' | 'too_big' | 'none'
-export interface NeedResult {
-  text: string
-  status: NeedStatus
-  tool_name: string | null
-  evidence: string | null
-  how: string | null
-  reason: string | null
-}
-export interface PromptCardResult {
-  outcome: SolveOutcome
-  message: string
-  goal: string | null
-  needs: NeedResult[]
-  limits: string[]
-  explanation: string | null
+// Chat agent: the plan it ends with, and what it did on the way
+export interface PlanStep {
+  kind: 'tool' | 'prompt' | 'by_hand'
+  title: string
+  tool: string
+  do: string
+  evidence: string
+  attach: string
+  prompt: string
+  result: string
   tool_id: string | null
-  tool_name: string | null
+  link: string | null
   contact: string | null
-  guides: { tool_name: string; guide: string }[]
-  card: PromptCard | null
-  your_steps: string[]
-  paste_text: string | null
-  you_should_see: string | null
-  steps: string[]
-  cached: boolean
+}
+export interface OpenPart {
+  need: string
+  why: string
+  tool: string
+  request: string
+  contact: string | null
+}
+export interface Plan {
+  goal: string
+  steps: PlanStep[]
+  open: OpenPart[]
+  uses_tools: boolean
+}
+export interface AgentActivity {
+  kind: string
+  text: string
 }

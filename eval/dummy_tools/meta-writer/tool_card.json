@@ -6,6 +6,7 @@
     "problem": "Writing page titles and meta descriptions one by one is slow.",
     "inputs": "A list of web pages with their main keyword.",
     "outputs": "A table with the page title and the meta description of every page.",
+    "link": "https://example.com/tools/meta-writer",
     "how_to_run": "Attach SKILL.md to a new Claude chat and paste the list of pages.",
     "stack": "Claude skill",
     "entry_points": ["SKILL.md"],

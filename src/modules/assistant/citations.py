@@ -12,6 +12,7 @@ __all__ = [
     "LiveCitationFilter",
     "detect_abstain",
     "parse_citation_labels",
+    "renumber_citations",
     "strip_unknown_citations",
 ]
 
@@ -94,10 +95,18 @@ def strip_unknown_citations(text: str, valid_labels: set[int]) -> str:
         >>> strip_unknown_citations("Hello [1][99].", {1})
         'Hello [1].'
     """
+    return renumber_citations(text, {label: label for label in valid_labels})
+
+
+def renumber_citations(text: str, new_labels: dict[int, int]) -> str:
+    """Give every ``[n]`` marker its new number, and remove markers that have none.
+
+    Code is left untouched, as in :func:`strip_unknown_citations`.
+    """
 
     def _keep(match: re.Match[str]) -> str:
-        label = int(match.group(1))
-        return match.group(0) if label in valid_labels else ""
+        label = new_labels.get(int(match.group(1)))
+        return "" if label is None else f"[{label}]"
 
     parts: list[str] = []
     pos = 0

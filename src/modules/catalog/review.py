@@ -237,6 +237,8 @@ def _card_to_markdown(card: ToolCard) -> str:
         sections.append(f"## Inputs\n{card.inputs}")
     if card.outputs:
         sections.append(f"## Outputs\n{card.outputs}")
+    if card.link:
+        sections.append(f"## Link\n{card.link}")
     if card.how_to_run:
         sections.append(f"## How to Run\n{card.how_to_run}")
     if card.stack:

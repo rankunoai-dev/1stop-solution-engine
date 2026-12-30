@@ -30,6 +30,14 @@ On error::
     StatusEvent(state="thinking")
     ErrorEvent(code="internal_error")
 
+Chat agent (one StepEvent per action, then an answer, a question or a plan)::
+
+    StatusEvent(state="thinking")
+    StepEvent(kind="find_tools", text="Looking for a tool that cleans CSV files")
+    PlanEvent(plan={...})             # only for a plan
+    TokenEvent(text=<whole answer>)
+    DoneEvent(message_id=..., ...)
+
 Cache hit::
 
     StatusEvent(state="searching")
@@ -43,7 +51,7 @@ import dataclasses
 import json
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from typing import Literal
+from typing import Any, Literal
 
 __all__ = [
     "AbstainEvent",
@@ -51,10 +59,12 @@ __all__ = [
     "CitationEvent",
     "DoneEvent",
     "ErrorEvent",
+    "PlanEvent",
     "SSEEvent",
     "SourceItem",
     "SourcesEvent",
     "StatusEvent",
+    "StepEvent",
     "TokenEvent",
     "encode_sse",
 ]
@@ -66,6 +76,25 @@ class StatusEvent:
 
     type: Literal["status"] = dc_field(default="status")
     state: str = "thinking"
+    conversation_id: str = ""
+
+
+@dataclass
+class StepEvent:
+    """Tells the user what the agent is doing now, in the agent's own words."""
+
+    type: Literal["step"] = dc_field(default="step")
+    kind: str = ""
+    text: str = ""
+    conversation_id: str = ""
+
+
+@dataclass
+class PlanEvent:
+    """Carries the finished plan of the agent (``agent_plan.PlanView`` as JSON)."""
+
+    type: Literal["plan"] = dc_field(default="plan")
+    plan: dict[str, Any] = dc_field(default_factory=dict)
     conversation_id: str = ""
 
 
@@ -159,6 +188,8 @@ class ErrorEvent:
 
 SSEEvent = (
     StatusEvent
+    | StepEvent
+    | PlanEvent
     | SourcesEvent
     | CitationEvent
     | AbstainEvent

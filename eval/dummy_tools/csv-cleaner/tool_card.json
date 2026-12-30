@@ -6,6 +6,7 @@
     "problem": "CSV exports often have repeated rows and stray spaces.",
     "inputs": "One CSV file.",
     "outputs": "A clean copy of the CSV file and a line with the row counts.",
+    "link": "https://example.com/tools/csv-cleaner",
     "how_to_run": "python clean.py input.csv output.csv",
     "stack": "Python 3.11",
     "entry_points": ["python clean.py input.csv output.csv"],

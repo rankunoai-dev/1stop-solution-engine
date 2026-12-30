@@ -1,4 +1,4 @@
-"""A fake embedding model and a fake AI for the prompt card tests."""
+"""A fake embedding model and a fake AI for the agent tests."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class WordEmbedder:
 class ScriptedLLM:
     """Gives the next prepared reply for each role and remembers what it was asked.
 
-    The role is read from the first line of the system prompt: reader, judge, writer or checker.
+    The role is a word from the first line of the system prompt, such as "agent".
     """
 
     def __init__(self, **replies: list[Any]) -> None:
@@ -49,7 +49,7 @@ class ScriptedLLM:
     async def stream(self, messages: list[Message], **options: Any) -> AsyncGenerator[Delta, None]:
         self.temperatures.append(options["temperature"])
         first_line = messages[0].content.splitlines()[0].lower()
-        role = next(r for r in ("reader", "judge", "writer", "checker") if r in first_line)
+        role = next(r for r in self._replies if r in first_line)
         self.asked.append((role, messages[-1].content))
         reply = self._replies[role].pop(0)
         if isinstance(reply, Exception):

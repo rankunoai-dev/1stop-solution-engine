@@ -53,7 +53,6 @@ from src.modules.api.routes_admin_users import router_admin_users
 from src.modules.api.routes_auth import router_auth
 from src.modules.api.routes_catalog import router_catalog
 from src.modules.api.routes_chat import finish_running_answers, router_chat, router_conversations
-from src.modules.api.routes_prompt_card import router_prompt_card
 from src.modules.api.routes_tools import router_tools
 from src.modules.platform.auth import bootstrap_admin
 from src.modules.platform.db import transaction
@@ -165,7 +164,6 @@ def create_app() -> FastAPI:
     application.include_router(router_admin_jobs)
     application.include_router(router_admin_sync)
     application.include_router(router_tools)
-    application.include_router(router_prompt_card)
     application.include_router(router_catalog)
     application.include_router(router_admin_quarantine)
     application.include_router(router_admin_audit)

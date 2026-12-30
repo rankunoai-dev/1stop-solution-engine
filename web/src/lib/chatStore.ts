@@ -9,9 +9,11 @@ import { useSyncExternalStore } from 'react'
 import { api } from '../api/client'
 import { streamChat } from '../api/sse'
 import type {
+  AgentActivity,
   CitationItem,
   ConversationDetail,
   ConversationSummary,
+  Plan,
   SSEEvent,
   SourceItem,
 } from '../api/types'
@@ -27,6 +29,9 @@ export interface Message {
   citations: CitationItem[]
   /** The only tool searched, when nothing was found in it. */
   emptyScope: string | null
+  /** The agent's plan, and what it did to get there. */
+  plan: Plan | null
+  activity: AgentActivity[]
 }
 
 export interface Pending {
@@ -37,6 +42,8 @@ export interface Pending {
   abstained: boolean
   capReached: boolean
   capScope: string | null
+  plan: Plan | null
+  activity: AgentActivity[]
 }
 
 export interface Scope {
@@ -167,6 +174,8 @@ function fromServer(detail: ConversationDetail): Partial<Chat> & { messages: Mes
       sources: sourcesFromCitations(m.citations ?? []),
       citations: m.citations ?? [],
       emptyScope: null,
+      plan: m.plan ?? null,
+      activity: m.activity ?? [],
     })),
     pending: detail.answer_state === 'in_progress' ? newPending('answer in progress…') : null,
     failed: detail.answer_state === 'failed' ? NO_ANSWER : null,
@@ -225,6 +234,8 @@ function newPending(statusLabel: string): Pending {
     abstained: false,
     capReached: false,
     capScope: null,
+    plan: null,
+    activity: [],
   }
 }
 
@@ -249,6 +260,8 @@ export async function sendQuestion(text: string, scope: Scope): Promise<void> {
     sources: [],
     citations: [],
     emptyScope: null,
+    plan: null,
+    activity: [],
   }
   openRequest += 1
   set({
@@ -327,6 +340,12 @@ function handleEvent(key: string, event: SSEEvent): void {
     case 'status':
       update({ statusLabel: event.state })
       break
+    case 'step':
+      update({ activity: [...pending.activity, { kind: event.kind, text: event.text }] })
+      break
+    case 'plan':
+      update({ plan: event.plan })
+      break
     case 'sources':
       update({ sources: event.items })
       break
@@ -355,6 +374,8 @@ function handleEvent(key: string, event: SSEEvent): void {
         sources: pending.sources,
         citations: pending.citations,
         emptyScope: event.abstained ? (chat.scope?.name ?? null) : null,
+        plan: pending.plan,
+        activity: pending.activity,
       }
       setChat(key, { messages: [...chat.messages, answer], pending: null })
       if (chat.id !== null) moveToTop(chat.id)

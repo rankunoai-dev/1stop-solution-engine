@@ -138,7 +138,7 @@ describe('ChatPage StrictMode, New Chat, and History', () => {
       </StrictMode>,
     )
 
-    const box = screen.getByPlaceholderText(/ask about a rankuno tool/i)
+    const box = screen.getByPlaceholderText(/ask a question or describe a job/i)
     fireEvent.change(box, { target: { value: 'Hello' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
@@ -148,7 +148,7 @@ describe('ChatPage StrictMode, New Chat, and History', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '+ New chat' }))
     await waitFor(() => {
-      expect(screen.getByText(/ask anything about rankuno tools/i)).toBeInTheDocument()
+      expect(screen.getByText(/ask about a rankuno tool, or say/i)).toBeInTheDocument()
     })
   })
 

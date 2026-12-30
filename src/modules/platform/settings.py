@@ -19,10 +19,25 @@ from pydantic_settings import NoDecode
 from src.core.config import Environment, Settings
 from src.core.errors import ConfigurationError
 
-__all__ = ["LLMProvider", "OneStopSettings", "get_onestop_settings", "reset_onestop_settings"]
+__all__ = [
+    "ChatMode",
+    "LLMProvider",
+    "OneStopSettings",
+    "get_onestop_settings",
+    "reset_onestop_settings",
+]
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _MIN_SESSION_SECRET_LENGTH = 32
+
+
+class ChatMode(StrEnum):
+    """Who decides the next step of a chat answer."""
+
+    AGENT = "agent"
+    """The AI picks its own next action (``assistant/agent.py``)."""
+    WORKFLOW = "workflow"
+    """Fixed steps: search, then answer (``assistant/answer.py``)."""
 
 
 class LLMProvider(StrEnum):
@@ -62,6 +77,7 @@ class OneStopSettings(Settings):
 
     # -- LLM and embeddings ------------------------------------------------
     llm_provider: LLMProvider = LLMProvider.OLLAMA
+    chat_mode: ChatMode = ChatMode.AGENT
     llm_model: str | None = None
     ollama_base_url: str = "http://localhost:11434"
     embedding_model: str = "BAAI/bge-small-en-v1.5"

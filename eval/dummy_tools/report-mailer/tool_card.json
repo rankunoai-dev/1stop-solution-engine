@@ -6,6 +6,7 @@
     "problem": "Sending the same traffic report to clients every week takes time.",
     "inputs": "Traffic numbers and a config.yaml file.",
     "outputs": "A PDF report sent by email.",
+    "link": "https://example.com/tools/report-mailer",
     "how_to_run": "docker run --env-file .env report-mailer",
     "stack": "Docker",
     "entry_points": ["docker run --env-file .env report-mailer"],

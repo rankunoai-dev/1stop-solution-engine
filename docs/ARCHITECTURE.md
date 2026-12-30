@@ -450,46 +450,36 @@ The contract lives as Pydantic models; TypeScript types are generated from the O
 
 Markdown is rendered with a sanitiser that allows no raw HTML and no images. Links are allowed only to the cited document's repo URL or to an allowlist of RankUno domains (F-13).
 
-### 8.5 Prompt card pipeline (R2.1 to R2.4)
+### 8.5 The chat agent (R2.1 to R2.4)
 
-`POST /api/v1/prompt-card` takes a problem and returns a run guide, a prompt card or an honest no. The order is fixed in `src/modules/assistant/prompt_card.py`. The AI never decides what happens next.
+With `CHAT_MODE=agent` (the default) every chat message goes to an agent (`src/modules/assistant/agent.py`). The AI picks its next action, sees the result and picks again, until it ends its turn. The code does not know the order of the work. `CHAT_MODE=workflow` brings back the fixed steps of 8.1.
 
-| Step | Who | File |
-| :-- | :-- | :-- |
-| 1. Understand: the goal, the separate needs and the limits | one AI call | `intent.py` |
-| 2. Find the tools worth a closer look, at most four | code, the same hybrid search as the chat | `src/modules/retrieval/tool_search.py` |
-| 3. Judge every need against the tools' cards and documents | one AI call | `needs_judge.py` |
-| 4a. Quick prompt, when a chat can close the gap | one AI call, checked by code | `quick_prompt.py` |
-| 4b. Otherwise a card that changes the tool | one AI call | `card_generator.py` |
-| 5. Verifier, only after 4b | code first, then one AI call | `card_verifier.py` |
-
-The judge gives every need one verdict, and a fixed rule in `needs_judge.overall` turns the verdicts into the result:
-
-| Verdicts | Result |
+| Action | What happens |
 | :-- | :-- |
-| Every need is covered | Run guide, for each tool that is needed |
-| A chat such as Claude can do the rest with the user's file, or with the result of a tool | One prompt to paste. No tool is changed |
-| A chat cannot do the rest, but a small change to one tool can, such as another day for an email | A card that changes the tool |
-| A need is too big, has no tool, or two tools would have to change | No card. The user gets the maintainer's address and the run guide for what already works |
-| No tool has to do with any need | "No RankUno tool solves this right now" |
-| The request is too vague | One question back |
+| `find_tools` | Searches for tools, one search per need, at most four tools |
+| `read_tool` | Shows the approved tool card and the introduction of one tool |
+| `search_docs` | Searches the documents of all tools or of one |
+| `ask_user` | Ends the turn with one question |
+| `answer` | Ends the turn with an answer that cites its sources |
+| `plan` | Ends the turn with a plan for a job |
 
-- **The code decides what is too big.** The AI only says what a gap needs from outside the tool: a service, an account, a library or a file type. With nothing in that list, a prompt can add it. For a chat only a service or an account counts, because it can read other file types by itself. A service or file type counts only when the user named it, and the page shows the reason.
-- **No randomness.** These AI calls run at temperature 0, so the same request gets the same verdict as far as the model allows.
-- **Proof.** "Covered" needs an exact quote from the tool's documents, and the code looks it up. A limit that is not kept rules out "covered". An answer that breaks these rules is asked for once more, then the run ends without a promise.
-- A rejected card is written once more. If that one fails too, no card is shown. One problem costs at most seven AI calls, and two when no card is needed. An unknown kind of tool adds one call for its run guide.
-- Every AI call books its estimated cost against the day and month caps before it starts and is corrected afterwards (`structured_call.py`).
-- Results are saved in `answer_cache` for 24 hours. A change to a tool card, a document or the model makes a saved result invalid. Nothing built from restricted documents is saved.
+**The plan** (`agent_plan.py`) is a list of steps. Each step is a tool (its link and what to enter), a prompt to paste into Claude with a file, or something done by hand. What nobody can do yet is listed as open, with a request to the maintainer when a tool would have to change. All tools are treated as deployed, so no step installs anything or runs a command.
 
-**Why there is no match score.** The first version compared words and used the borders of 40% and 80% from D-30. Shared words say little about what a user wants: "do not remove duplicate rows" scored 100%, and a longer way to say the same thing scored lower. The search now only collects candidates.
+**What the code still decides.** These are limits, not an order of steps:
 
-**Fixed text in every card.** The safety rules, the order of work, the steps for the person and the "update the documents" step are added by the code, so the AI cannot leave them out.
+- At most 10 actions per message, and every AI call is checked against the day and month caps first (`structured_call.py`).
+- A user only gets documents they may see. With a tool picked in the filter, the agent can use no other tool.
+- A plan is refused when it uses a tool that the agent has not read, when the proof is not an exact quote from the tool's text, or when it has a command, a placeholder or an unknown web address. An answer is refused when it has no source. The agent gets the reason and goes on.
+- The rules "change nothing else", "ask if something is unclear" and "give the result as a file" are added to every prompt.
+- The agent can only read. It cannot send, change or delete anything.
 
-**When the AI is busy.** A call that hits the provider's limit per minute waits and is sent again, for up to 90 seconds in total (`structured_call.py`).
+**In the chat.** A `step` event per action shows what the agent is doing, and a `plan` event carries the plan. Both are saved in `messages.details`, so an opened chat shows them again. The answer appears in one piece, because it is checked before it is shown.
 
-**The screen.** `/solve` (`web/src/pages/SolvePage.tsx`) shows what 1Stop understood, the verdict and the proof for every need, and then the run guide, the card or the person to ask. Part A is a list to tick off, Part B has a copy button (D-32).
+**The link of a tool** is a field of the tool card (`link`). Without one, the plan says whom to ask for it.
 
-To ask the sample problems with the AI from `.env`: `python scripts/try_prompt_card.py`. To fill a demo database with the dummy tools: `python scripts/load_dummy_tools.py`.
+**Not saved for reuse.** Unlike the workflow, the agent does not use `answer_cache`.
+
+To ask the sample questions with the AI from `.env`: `python scripts/try_agent.py`. To fill a demo database with the dummy tools: `python scripts/load_dummy_tools.py`.
 
 ---
 
@@ -533,7 +523,6 @@ To ask the sample problems with the AI from `.env`: `python scripts/try_prompt_c
 | POST | `/api/v1/auth/logout` | R0 | staff |
 | GET | `/api/v1/me` | R0 | staff |
 | POST | `/api/v1/chat` (SSE) | R0 skeleton, R1 full | staff |
-| POST | `/api/v1/prompt-card` | R2 | staff, rate-limited |
 | POST | `/api/v1/tools/evaluate` (answers 501, not built yet) | R2 | staff |
 | GET | `/api/v1/conversations`, `/{id}` | R1 | staff (own only) |
 | POST | `/api/v1/messages/{id}/feedback` | R1 | staff |
@@ -577,6 +566,7 @@ OpenAPI is published at `/api/docs` for admins only in production.
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Gmail SMTP with an app password (testing). |
 | `GITHUB_TOKEN` | Fine-grained, read-only, selected repos (Q-I05). |
 | `GDRIVE_SERVICE_ACCOUNT_JSON_B64`, `GDRIVE_REGISTRY_FOLDER_ID`, `GDRIVE_REGISTRY_FILE_NAME` | Registry access (Q-A02). |
+| `CHAT_MODE` | `agent` (default): the AI picks its own next action. `workflow`: fixed steps, one AI call per question. |
 | `LLM_PROVIDER`, `LLM_MODEL`, `OLLAMA_BASE_URL`, `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | One active provider per environment: `ollama` in development, a paid no-training provider for the pilot (ADR 0008). |
 | `EMBEDDING_MODEL` | Default `BAAI/bge-small-en-v1.5`. |
 | `SENTRY_DSN` | Errors. |

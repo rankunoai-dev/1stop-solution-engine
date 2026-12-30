@@ -57,16 +57,17 @@ This document lists what is not built, not connected, not good enough yet, or no
 | Last steps of the R1 plan | The security review document (`STEP5_R1.md`), the update of `ARCHITECTURE.md`, and the check of the R1 exit criteria are not done. |
 | R2 features, such as the widget inside other tools | Not started. They were not part of this work. |
 
-### 3.1 Prompt cards
+### 3.1 Chat agent
 
 | Item | Status |
 | --- | --- |
-| Prompt cards in the chat | Not built. They have their own page, **Solve a problem**; the chat does not use them yet. |
-| Checking a changed tool that a user sends back (R2.5) | Not built. The address exists and answers "not built yet". Until then the card tells the user to send the files to the maintainer. |
-| Telling the maintainer about problems that no tool solves (D-25) | Not built. |
-| Quality of the verdicts | Tried, not measured. The 20 sample problems were written for the dummy tools. Real requests, labelled by people who know the tools, are needed to say how often a verdict is right. The borders of 40% and 80% (D-30) are no longer used. |
-| Quality of the cards | Only tried, not measured. Google Gemini wrote four cards for the dummy tools, and all four passed the check in the last run. Nobody has given a card to an AI and used the changed tool yet. |
-| Final design | Open. The steps run in a fixed order today. Whether some of them become agents is still to be decided. |
+| Quality of the plans | Not measured. Only a few questions were tried with the dummy tools. Real requests, checked by people who know the tools, are needed. |
+| Links to the tools | The tool card has a field for the link. The real tools have none yet, so an admin has to fill it in. |
+| Which tools a user may open | 1Stop does not know. The user has to say so in the chat. |
+| Rule for confidential files | The screen asks the user to check. A company rule is still to be decided. |
+| Sending requests to the maintainer (D-25) | Not built. The agent writes the request and the user sends it. |
+| Checking a changed tool that a user sends back (R2.5) | Not planned any more, because users do not change tools. |
+| Saved answers | The agent answers every question anew. The old workflow reused answers for 24 hours. |
 
 ## 4. Chat quality
 

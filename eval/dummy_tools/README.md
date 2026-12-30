@@ -1,6 +1,6 @@
 # Dummy tools
 
-Made-up tools for trying the prompt card pipeline. They are not RankUno products.
+Made-up tools for trying the chat agent. They are not RankUno products.
 
 | Folder | What it does | How it runs |
 | :-- | :-- | :-- |
@@ -10,26 +10,25 @@ Made-up tools for trying the prompt card pipeline. They are not RankUno products
 | `report-mailer` | Emails a weekly PDF report | Docker (documents only) |
 
 `tool_card.json` holds what an admin would have approved in the tool card.
-The problems to try them with are in `eval/sets/prompt_card.jsonl`. Each one names the
+The problems to try them with are in `eval/sets/agent_plans.jsonl`. Each one names the
 result we expect.
 
 ## Questions for a demo
 
-Load the tools with `python scripts/load_dummy_tools.py`, then ask these on **Solve a problem**.
+Load the tools with `python scripts/load_dummy_tools.py`, then ask these in the chat. The links
+of the dummy tools go to `example.com`, so they open no real tool. The right column is what we
+expect. The AI decides, so it can choose differently.
 
-| Question | Result |
+| Question | Expected plan |
 | :-- | :-- |
-| Remove duplicate rows from a CSV file. Trim extra spaces in every column. | Ready to use |
-| Find broken links on a website and save the list as a CSV file. | Ready to use |
-| Tidy up a CSV export. Get rid of repeated lines and blank ones. | Ready to use |
-| Hi, I am from the marketing team and we have a big launch next week. Can you remove the duplicate rows from my CSV file? | Ready to use, the story is ignored |
-| Find the broken links on my website and save them as CSV. Then remove duplicate rows from that CSV. | Ready to use, two tools together |
-| Remove duplicate rows from a CSV file. Then sort the rows by date. | One prompt for a chat |
-| Write page titles and meta descriptions for a list of web pages. Write them in German. | One prompt for a chat, with the skill attached |
-| Email the weekly PDF report to a list of people. Send it on Friday instead of Monday. | A card that changes the tool |
-| Find broken links on a website. Skip all links that point to PDF files. | One prompt for a chat |
-| Email the weekly PDF report to a client. Post the same report to our Slack channel. | Too big, ask the maintainer |
-| Find broken links on a website. Repair them automatically in WordPress. | Too big, ask the maintainer |
-| Turn podcast recordings into Hindi subtitles. | No tool fits |
-| report | 1Stop asks what you mean |
-| Book meeting rooms and order lunch for visitors. | No tool fits |
+| Remove duplicate rows from a CSV file. Trim extra spaces in every column. | One tool |
+| Find the broken links on my website and save them as CSV. Then remove duplicate rows from that CSV. | Two tools |
+| Find broken links on a website. Skip all links that point to PDF files. | Tool, then prompt |
+| I have an Excel file with repeated rows. Give me a CSV without them. | Prompt, then tool |
+| Write page titles and meta descriptions for a list of web pages. Write them in German. | Prompt with the skill attached |
+| Sort my CSV file by year. | Prompt only |
+| Email the weekly PDF report to a list of people. Send it on Friday instead of Monday. | Open, with a request to the maintainer |
+| Email the weekly PDF report to a client. Post the same report to our Slack channel. | Tool, then by hand |
+| Book meeting rooms and order lunch for visitors. | Nothing can do it |
+| report | One question back |
+| What can Link Checker not do? | A normal answer with its source |
