@@ -26,6 +26,7 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import sqlalchemy as sa  # noqa: E402
 from eval.seed_dummy import seed_dummy_tools  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncConnection  # noqa: E402
 
@@ -35,6 +36,7 @@ from src.modules.assistant.answer import build_provider  # noqa: E402
 from src.modules.assistant.prompt_card import PromptCardPipeline  # noqa: E402
 from src.modules.platform.db import get_engine  # noqa: E402
 from src.modules.platform.settings import get_onestop_settings  # noqa: E402
+from src.modules.platform.tables import t_tools  # noqa: E402
 
 SAMPLES = Path(__file__).resolve().parent.parent / "eval" / "sets" / "prompt_card.jsonl"
 
@@ -95,7 +97,11 @@ async def main(arguments: list[str]) -> None:
 
         outer = await conn.begin()
         try:
-            space_id, _ = await seed_dummy_tools(conn, embedder)
+            # Tool names are unique, so tools that are already loaded are used where they are.
+            loaded = await conn.scalar(
+                sa.select(t_tools.c.space_id).where(t_tools.c.slug == "csv-cleaner")
+            )
+            space_id, _ = await seed_dummy_tools(conn, embedder, space_id=loaded)
             pipeline = PromptCardPipeline(
                 connect=connect,
                 embedder=embedder,

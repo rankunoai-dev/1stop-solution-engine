@@ -234,3 +234,40 @@ export interface AuditRow {
   target: string
   detail: Record<string, unknown>
 }
+
+// Prompt card
+export type SolveOutcome =
+  | 'run_guide'
+  | 'prompt_card'
+  | 'not_bridgeable'
+  | 'no_match'
+  | 'cap_reached'
+  | 'failed'
+export interface PromptCard {
+  context: string
+  gap: string
+  guardrails: string[]
+  ask: string
+  files_to_read: string[]
+  verification: string[]
+}
+export interface PromptCardResult {
+  outcome: SolveOutcome
+  match_state: 'full_match' | 'partial_match' | 'no_match'
+  score_percent: number
+  message: string
+  tool_id: string | null
+  tool_name: string | null
+  requirements: { text: string; score: number }[]
+  missing_words: string[]
+  card: PromptCard | null
+  explanation: string | null
+  guide: string | null
+  your_steps: string[]
+  paste_text: string | null
+  contact: string | null
+  partial_percent: number
+  full_percent: number
+  steps: string[]
+  cached: boolean
+}

@@ -21,13 +21,15 @@ class AdaptabilityResult(StrictModel):
 
     bridgeable: bool
     complexity: Literal["none", "prompt_only", "config", "code_small", "too_complex"]
-    gap: str = Field(min_length=1)
+    gap: str = ""
     plain_explanation: str = Field(min_length=1)
 
     @model_validator(mode="after")
     def _agrees_with_itself(self) -> Self:
         if self.bridgeable == (self.complexity == "too_complex"):
             raise ValueError("bridgeable must be false for too_complex and true otherwise")
+        if not self.gap.strip() and self.complexity != "none":
+            raise ValueError("gap must say what is missing")
         return self
 
 

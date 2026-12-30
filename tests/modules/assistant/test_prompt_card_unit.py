@@ -103,6 +103,8 @@ def pipeline(monkeypatch: pytest.MonkeyPatch) -> _Pipeline:
         (0.9, {}, Outcome.RUN_GUIDE),
         (0.1, {}, Outcome.NO_MATCH),
         (0.6, {"judge": [NOTHING]}, Outcome.RUN_GUIDE),
+        (0.6, {"judge": [{**NOTHING, "gap": ""}]}, Outcome.RUN_GUIDE),
+        (0.6, {"judge": [{**SMALL, "gap": " "}]}, Outcome.FAILED),
         (0.6, {"judge": [TOO_BIG]}, Outcome.NOT_BRIDGEABLE),
         (0.6, {"judge": [SMALL], "writer": [DRAFT], "checker": [GOOD]}, Outcome.PROMPT_CARD),
         (
@@ -114,7 +116,7 @@ def pipeline(monkeypatch: pytest.MonkeyPatch) -> _Pipeline:
         (0.6, {"judge": [SMALL], "writer": ["no", "{no}"]}, Outcome.FAILED),
         (0.6, {"judge": [{"bridgeable": True}]}, Outcome.FAILED),
         (0.6, {"judge": [IntegrationError("ai", "down")]}, Outcome.FAILED),
-        (0.6, {"judge": [ProviderBusyError("ai", "busy")]}, Outcome.FAILED),
+        (0.6, {"judge": [ProviderBusyError("ai", "busy", 3600)]}, Outcome.FAILED),
     ],
 )
 async def test_every_path(

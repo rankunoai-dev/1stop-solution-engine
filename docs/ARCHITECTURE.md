@@ -473,7 +473,11 @@ Markdown is rendered with a sanitiser that allows no raw HTML and no images. Lin
 
 **Fixed text in every card.** The safety rules, the order of work, the steps for the person and the "update the documents" step are added by the code, so the AI cannot leave them out.
 
-To try it without paying for an AI: `python scripts/try_prompt_card.py`.
+**When the AI is busy.** A call that hits the provider's limit per minute waits and is sent again, for up to 90 seconds in total (`structured_call.py`).
+
+**The screen.** `/solve` (`web/src/pages/SolvePage.tsx`) shows the score with its two borders, every wish as covered, partly covered or missing, and then the run guide, the card or the person to ask. Part A is a list to tick off, Part B has a copy button (D-32).
+
+To try it without paying for an AI: `python scripts/try_prompt_card.py`. To fill a demo database with the dummy tools: `python scripts/load_dummy_tools.py`.
 
 ---
 

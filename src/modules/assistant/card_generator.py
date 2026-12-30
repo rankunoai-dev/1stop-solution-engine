@@ -19,6 +19,7 @@ __all__ = [
     "ALWAYS_FORBIDDEN",
     "CardDraft",
     "PromptCard",
+    "part_a_steps",
     "render_part_a",
     "render_part_b",
     "write_card",
@@ -115,10 +116,10 @@ def get_the_files(facts: ToolFacts) -> str:
     return f"Ask {facts.maintainer_email or 'the 1Stop admin'} for the files of {facts.name}."
 
 
-def render_part_a(facts: ToolFacts) -> str:
+def part_a_steps(facts: ToolFacts) -> list[str]:
     """Return the steps for the person, who needs no coding knowledge."""
     receiver = facts.maintainer_email or "the 1Stop admin"
-    steps = [
+    return [
         get_the_files(facts),
         "Open Claude in your browser (claude.ai) and start a new chat.",
         "Click the paperclip and attach the files from step 1.",
@@ -127,7 +128,11 @@ def render_part_a(facts: ToolFacts) -> str:
         "Download the changed files that Claude gives you.",
         f"Send the changed files to {receiver}, who checks them before others use them.",
     ]
-    return "\n".join(f"{n}. {step}" for n, step in enumerate(steps, start=1))
+
+
+def render_part_a(facts: ToolFacts) -> str:
+    """Return the steps for the person as a numbered list."""
+    return "\n".join(f"{n}. {step}" for n, step in enumerate(part_a_steps(facts), start=1))
 
 
 def render_part_b(card: PromptCard, resources: ToolResources) -> str:

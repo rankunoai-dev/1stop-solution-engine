@@ -7,6 +7,7 @@ while the AI writes, as in the chat.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
@@ -19,7 +20,7 @@ from typing import TypeVar
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.core.errors import ToolExecutionError
+from src.core.errors import ProviderBusyError, ToolExecutionError
 from src.integrations.llm.base import LLMProvider, Message
 from src.integrations.llm.pricing import cost_usd
 from src.modules.platform.spend import PersistedSpendGuard
@@ -31,6 +32,10 @@ Connect = Callable[[], AbstractAsyncContextManager[AsyncConnection]]
 
 _PROMPTS_DIR = Path(__file__).parent / "prompts"
 _TEMPERATURE = 0.2
+
+# A busy AI is asked again after a pause, so the user waits a little instead of starting over.
+_MAX_WAIT_SECONDS = 90.0
+_DEFAULT_WAIT_SECONDS = 10.0
 _TAG_RE = re.compile(r"<(?=\s*/?\s*(?:problem|doc|tool|card|findings)\b)", re.IGNORECASE)
 
 ReplyT = TypeVar("ReplyT", bound=BaseModel)
@@ -111,11 +116,7 @@ class StructuredLLM:
             )
 
         try:
-            text = ""
-            async for delta in self._provider.stream(
-                messages, max_tokens=max_tokens, temperature=_TEMPERATURE
-            ):
-                text += delta.text
+            text = await self._answer_when_free(messages, max_tokens)
             usage = await self._provider.get_usage()
         except Exception as exc:
             await self._settle(call_id, 0, 0, Decimal("0"), error=str(exc)[:500])
@@ -130,6 +131,24 @@ class StructuredLLM:
             raise
         await self._settle(call_id, usage.input_tokens, usage.output_tokens, usage.cost_usd)
         return parsed
+
+    async def _answer_when_free(self, messages: list[Message], max_tokens: int) -> str:
+        """Return the whole answer; wait and ask again while the AI is busy."""
+        waited = 0.0
+        while True:
+            try:
+                text = ""
+                async for delta in self._provider.stream(
+                    messages, max_tokens=max_tokens, temperature=_TEMPERATURE
+                ):
+                    text += delta.text
+                return text
+            except ProviderBusyError as exc:
+                pause = max(1.0, exc.retry_after_s or _DEFAULT_WAIT_SECONDS)
+                if waited + pause > _MAX_WAIT_SECONDS:
+                    raise
+                waited += pause
+                await asyncio.sleep(pause)
 
     async def _settle(
         self,

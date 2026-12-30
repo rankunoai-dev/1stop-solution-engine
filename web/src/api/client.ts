@@ -16,6 +16,7 @@ import type {
   DriveItem,
   SyncEnqueuedResponse,
   ImportToolsResponse,
+  PromptCardResult,
 } from './types'
 
 const BASE = '/api/v1'
@@ -81,6 +82,8 @@ export const api = {
   me: () => apiFetch<UserInfo>('/me'),
   // Tools
   listTools: () => apiFetch<ToolRow[]>('/tools'),
+  solveProblem: (data: { problem: string; tool_id?: string }) =>
+    apiFetch<PromptCardResult>('/prompt-card', { method: 'POST', body: JSON.stringify(data) }),
   // Conversations
   listConversations: () => apiFetch<ConversationSummary[]>('/conversations'),
   getConversation: (conversationId: string) =>

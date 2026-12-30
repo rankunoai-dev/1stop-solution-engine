@@ -96,6 +96,8 @@ async def test_full_match_gives_a_run_guide_without_ai(world: _World) -> None:
     assert result.score_percent == 100
     assert "python clean.py input.csv output.csv" in result.message
     assert "You should see:" in result.message
+    assert result.guide is not None
+    assert result.guide in result.message
     assert result.steps == ["match_score", "run_guide"]
 
 
@@ -122,6 +124,10 @@ async def test_small_gap_gives_a_card(world: _World) -> None:
     assert DRAFT["ask"] in result.message
     assert "Part A" in result.message
     assert "Part B" in result.message
+    assert result.paste_text is not None
+    assert result.paste_text in result.message
+    assert all(step in result.message for step in result.your_steps)
+    assert result.contact == "maintainer@example.com"
     assert llm.roles == ["judge", "writer", "checker"]
     assert "Files" in llm.asked[1][1], "the writer gets the tool's documents"
     assert await world.calls() == [
@@ -192,10 +198,24 @@ async def test_provider_failure_costs_nothing_and_is_recorded(world: _World) -> 
     assert await world.calls() == [("judge", "error", 0.0)]
 
 
-async def test_busy_provider_asks_to_try_later(world: _World) -> None:
-    result = await world.run(PARTIAL, ScriptedLLM(judge=[ProviderBusyError("ai", "busy")]))
+async def test_busy_provider_is_asked_again(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        pauses.append(seconds)
+
+    monkeypatch.setattr(structured_call.asyncio, "sleep", sleep)
+    llm = ScriptedLLM(judge=[ProviderBusyError("ai", "busy", 7), TOO_COMPLEX])
+    result = await world.run(PARTIAL, llm)
+    assert result.outcome is Outcome.NOT_BRIDGEABLE
+    assert pauses == [7]
+
+
+async def test_provider_that_stays_busy_asks_to_try_later(world: _World) -> None:
+    busy = ProviderBusyError("ai", "busy", 3600)
+    result = await world.run(PARTIAL, ScriptedLLM(judge=[busy]))
     assert result.outcome is Outcome.FAILED
-    assert "busy" in result.message
+    assert "try again" in result.message
 
 
 async def test_spend_cap_stops_before_the_ai_is_asked(

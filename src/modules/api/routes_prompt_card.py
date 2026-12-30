@@ -23,7 +23,7 @@ __all__ = ["router_prompt_card"]
 
 router_prompt_card = APIRouter(prefix="/api/v1", tags=["prompt card"])
 
-MAX_PER_MINUTE = 5
+MAX_PER_MINUTE = 10
 MAX_PER_DAY = 50
 
 

@@ -4,6 +4,7 @@ import { ProtectedRoute } from './components/ProtectedRoute'
 import { AdminRoute } from './components/AdminRoute'
 import { LoginPage } from './pages/LoginPage'
 import { ChatPage } from './pages/ChatPage'
+import { SolvePage } from './pages/SolvePage'
 import { ToolsPage } from './pages/ToolsPage'
 import { ToolDetailPage } from './pages/ToolDetailPage'
 import { AdminUsersPage } from './pages/admin/AdminUsersPage'
@@ -27,6 +28,14 @@ export function App() {
             element={
               <ProtectedRoute>
                 <ChatPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/solve"
+            element={
+              <ProtectedRoute>
+                <SolvePage />
               </ProtectedRoute>
             }
           />

@@ -24,6 +24,12 @@ export function NavBar() {
           Chat
         </Link>
         <Link
+          to="/solve"
+          className={`navbar-link${isActive('/solve') ? ' active' : ''}`}
+        >
+          Solve a problem
+        </Link>
+        <Link
           to="/tools"
           className={`navbar-link${isActive('/tools') ? ' active' : ''}`}
         >

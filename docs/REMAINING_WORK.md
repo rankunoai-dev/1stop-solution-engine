@@ -61,11 +61,12 @@ This document lists what is not built, not connected, not good enough yet, or no
 
 | Item | Status |
 | --- | --- |
-| Prompt cards in the web app | Not built. They work through the API only, and the chat does not use them yet. |
+| Prompt cards in the chat | Not built. They have their own page, **Solve a problem**; the chat does not use them yet. |
 | Checking a changed tool that a user sends back (R2.5) | Not built. The address exists and answers "not built yet". Until then the card tells the user to send the files to the maintainer. |
 | Telling the maintainer about problems that no tool solves (D-25) | Not built. |
-| The borders of 40% and 80% | First guesses. The sample problems were checked with a simple stand-in for the search model, so check them with the real one and with real questions. An admin page for them does not exist; they are in `settings_kv` under `match_thresholds`. |
-| Quality of the cards | Not tested with a real AI. The tests use prepared answers. |
+| The borders of 40% and 80% | First guesses. All seven sample problems land in the right group with the real search model, but they were written for the dummy tools. Check the borders with real tools and real questions. An admin page for them does not exist; they are in `settings_kv` under `match_thresholds`. |
+| Quality of the cards | Only tried, not measured. Google Gemini wrote four cards for the dummy tools, and all four passed the check in the last run. Nobody has given a card to an AI and used the changed tool yet. |
+| Final design | Open. The steps run in a fixed order today. Whether some of them become agents is still to be decided. |
 
 ## 4. Chat quality
 

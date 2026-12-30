@@ -30,7 +30,12 @@ from src.core.schemas import StrictModel
 from src.integrations.llm.base import LLMProvider
 from src.modules.assistant.adaptability import judge_adaptability
 from src.modules.assistant.cache import cache_lookup, cache_write
-from src.modules.assistant.card_generator import PromptCard, write_card
+from src.modules.assistant.card_generator import (
+    PromptCard,
+    part_a_steps,
+    render_part_b,
+    write_card,
+)
 from src.modules.assistant.card_resources import (
     ResourceDoc,
     ToolFacts,
@@ -51,6 +56,7 @@ from src.modules.platform.settings import OneStopSettings
 from src.modules.platform.spend import CapExceededError, PersistedSpendGuard
 from src.modules.retrieval.confidence import (
     MatchState,
+    MatchThresholds,
     QueryEmbedder,
     RequirementScore,
     ToolMatch,
@@ -66,7 +72,7 @@ _logger = logging.getLogger(__name__)
 MAX_CARD_TRIES = 2
 
 # Raise this when results saved by older code or prompts must not be used any more.
-_CACHE_VERSION = 1
+_CACHE_VERSION = 2
 
 
 class Outcome(StrEnum):
@@ -81,7 +87,11 @@ class Outcome(StrEnum):
 
 
 class PromptCardResult(StrictModel):
-    """What the user gets, and how it came about."""
+    """What the user gets, and how it came about.
+
+    ``message`` is the whole answer as one text.  The fields after ``card`` hold the same
+    answer in parts, for the screen.
+    """
 
     outcome: Outcome
     match_state: MatchState
@@ -92,6 +102,13 @@ class PromptCardResult(StrictModel):
     requirements: list[RequirementScore] = Field(default_factory=list)
     missing_words: list[str] = Field(default_factory=list)
     card: PromptCard | None = None
+    explanation: str | None = None
+    guide: str | None = None
+    your_steps: list[str] = Field(default_factory=list)
+    paste_text: str | None = None
+    contact: str | None = None
+    partial_percent: int = 40
+    full_percent: int = 80
     steps: list[str] = Field(default_factory=list)
     cached: bool = False
 
@@ -110,9 +127,15 @@ class _Run:
         self.facts: ToolFacts | None = None
         self.state = MatchState.NONE
         self.score = 0.0
+        self.thresholds = MatchThresholds()
 
     def result(
-        self, outcome: Outcome, message: str, *, card: PromptCard | None = None
+        self,
+        outcome: Outcome,
+        message: str,
+        *,
+        explanation: str | None = None,
+        guide: str | None = None,
     ) -> PromptCardResult:
         return PromptCardResult(
             outcome=outcome,
@@ -123,7 +146,11 @@ class _Run:
             tool_name=self.facts.name if self.facts else None,
             requirements=self.match.requirements if self.match else [],
             missing_words=self.match.missing_words if self.match else [],
-            card=card,
+            explanation=explanation,
+            guide=guide,
+            contact=self.facts.maintainer_email if self.facts else None,
+            partial_percent=round(self.thresholds.partial * 100),
+            full_percent=round(self.thresholds.full * 100),
             steps=self.steps,
         )
 
@@ -177,7 +204,9 @@ class PromptCardPipeline:
                 return run.result(Outcome.NO_MATCH, no_match_message())
             if run.state is MatchState.FULL and (guide := template_guide(run.facts)):
                 run.steps.append("run_guide")
-                return run.result(Outcome.RUN_GUIDE, run_guide_message(run.facts, guide))
+                return run.result(
+                    Outcome.RUN_GUIDE, run_guide_message(run.facts, guide), guide=guide
+                )
             key = self._cache_key(run)
             if (saved := await _load(conn, key)) is not None:
                 return saved
@@ -201,7 +230,7 @@ class PromptCardPipeline:
             )
         except ProviderBusyError:
             return run.result(
-                Outcome.FAILED, "The AI model is busy right now. Please try again in a minute."
+                Outcome.FAILED, "This is taking longer than usual. Please try again in a minute."
             )
         except (IntegrationError, BadReplyError):
             _logger.exception("Prompt card pipeline stopped after %s", run.steps)
@@ -225,7 +254,7 @@ class PromptCardPipeline:
 
     async def _match(self, conn: AsyncConnection, run: _Run, tool_id: uuid.UUID | None) -> None:
         """Step 1: find the best tool; keep it only if it covers enough."""
-        thresholds = await load_thresholds(conn)
+        thresholds = run.thresholds = await load_thresholds(conn)
         match = await find_best_tool(
             conn,
             self._embedder,
@@ -258,7 +287,9 @@ class PromptCardPipeline:
             return await self._run_guide(llm, run, facts)
         if not verdict.bridgeable:
             return run.result(
-                Outcome.NOT_BRIDGEABLE, not_bridgeable_message(facts, verdict.plain_explanation)
+                Outcome.NOT_BRIDGEABLE,
+                not_bridgeable_message(facts, verdict.plain_explanation),
+                explanation=verdict.plain_explanation,
             )
 
         resources = await self._gather(run, facts, [run.problem, verdict.gap])
@@ -274,7 +305,16 @@ class PromptCardPipeline:
             findings = await verify_card(llm, run.problem, card, resources)
             if not findings:
                 message = card_message(card, resources, verdict.plain_explanation)
-                return run.result(Outcome.PROMPT_CARD, message, card=card)
+                result = run.result(
+                    Outcome.PROMPT_CARD, message, explanation=verdict.plain_explanation
+                )
+                return result.model_copy(
+                    update={
+                        "card": card,
+                        "your_steps": part_a_steps(facts),
+                        "paste_text": render_part_b(card, resources),
+                    }
+                )
         _logger.warning("No good prompt card for %s: %s", facts.name, findings)
         contact = facts.maintainer_email or "the 1Stop admin"
         return run.result(
@@ -291,9 +331,8 @@ class PromptCardPipeline:
             guide = await write_guide(llm, resources)
             run.asked_ai = run.asked_ai or guide is not None
         run.steps.append("run_guide")
-        return run.result(
-            Outcome.RUN_GUIDE, run_guide_message(facts, guide or fallback_guide(facts))
-        )
+        guide = guide or fallback_guide(facts)
+        return run.result(Outcome.RUN_GUIDE, run_guide_message(facts, guide), guide=guide)
 
     async def _gather(self, run: _Run, facts: ToolFacts, questions: list[str]) -> ToolResources:
         """Step 3: search the tool's documents."""

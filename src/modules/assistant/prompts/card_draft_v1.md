@@ -12,6 +12,7 @@ You write the instructions that another AI will follow to make one small change 
 
 ## Rules
 - Close only the gap. Improve nothing else.
+- Add the new behaviour as something the user can choose. Without that choice the tool works exactly as before.
 - Never ask for a new service, a new dependency or an API key.
 - Leave no placeholders. Everything must be specific to this tool.
 - Use only facts and web addresses from the documents.
