@@ -2,20 +2,24 @@ import { useState } from 'react'
 import type { PromptCard, PromptCardResult } from '../api/types'
 import { parseRunGuide } from '../lib/runGuide'
 import { CopyButton } from './CopyButton'
-import { MatchSummary } from './MatchSummary'
+import { NeedsList } from './NeedsList'
 import { SafeMarkdown } from './SafeMarkdown'
 
 function headline(result: PromptCardResult): string {
   const tool = result.tool_name ?? 'A tool'
   switch (result.outcome) {
     case 'run_guide':
-      return `${tool} already does this`
+      return result.guides.length > 1
+        ? `${result.guides.map((g) => g.tool_name).join(' and ')} do this together`
+        : `${tool} already does this`
     case 'prompt_card':
-      return `${tool} is close, and you can add the rest`
+      return `${tool} is close, and you can add the rest with a prompt`
     case 'not_bridgeable':
       return `${tool} is close, but the rest needs a developer`
     case 'no_match':
       return 'No RankUno tool does this yet'
+    case 'unclear':
+      return 'One question first'
     case 'cap_reached':
       return 'The AI budget is used up for now'
     default:
@@ -23,11 +27,11 @@ function headline(result: PromptCardResult): string {
   }
 }
 
-function RunGuideView({ guide }: { guide: string }) {
+function RunGuideView({ guide, title }: { guide: string; title: string }) {
   const { steps, youShouldSee } = parseRunGuide(guide)
   return (
     <section className="solve-part">
-      <h3>How to run it</h3>
+      <h3>{title}</h3>
       <ol className="solve-steps">
         {steps.map((step) => (
           <li key={step.text}>
@@ -113,45 +117,53 @@ function CardView({
 }
 
 export function SolveResult({ result }: { result: PromptCardResult }) {
-  const { outcome, card, guide, contact } = result
-  // Nothing was measured when the AI budget or the AI itself stopped the run early.
-  const plain = outcome === 'cap_reached' || outcome === 'failed'
+  const { outcome, card, guides, contact } = result
+  const tool = result.tool_name ?? 'this tool'
+  // These answers have nothing but one text.
+  const plain = outcome === 'unclear' || outcome === 'cap_reached' || outcome === 'failed'
   return (
     <article className="solve-result">
       <h2 className="solve-result__title">{headline(result)}</h2>
-      {result.explanation !== null && <p className="solve-result__why">{result.explanation}</p>}
-      {plain && <p className="solve-result__why"><SafeMarkdown text={result.message} /></p>}
-      {outcome === 'no_match' ? (
-        // A low score is only a few shared words, so it is not shown as "covered".
-        <p className="solve-result__why solve-result__why--last">
-          {result.score_percent > 0
-            ? `The closest tool only shares a few words with your problem (${result.score_percent}% match, and at least ${result.partial_percent}% is needed).`
-            : 'Nothing in the tools\u2019 documents matches your problem.'}
-        </p>
+      {plain ? (
+        <p className="solve-result__why"><SafeMarkdown text={result.message} /></p>
       ) : (
-        <MatchSummary result={result} />
+        result.explanation !== null && <p className="solve-result__why">{result.explanation}</p>
       )}
+      {outcome === 'unclear' && (
+        <p className="solve-result__why">Add the answer to your text above and ask again.</p>
+      )}
+      <NeedsList needs={result.needs} goal={result.goal} limits={result.limits} />
 
-      {outcome === 'run_guide' && guide !== null && <RunGuideView guide={guide} />}
       {outcome === 'prompt_card' && card !== null && result.paste_text !== null && (
         <CardView card={card} yourSteps={result.your_steps} pasteText={result.paste_text} />
       )}
       {outcome === 'not_bridgeable' && (
         <section className="solve-part">
-          <h3>Who to ask</h3>
+          <h3>Who to ask for the rest</h3>
           <p>
-            This change is too big to do yourself. Ask{' '}
+            The missing part is too big to add with a prompt. Ask{' '}
             {contact !== null ? <a href={`mailto:${contact}`}>{contact}</a> : 'the 1Stop admin'},
-            who looks after {result.tool_name ?? 'this tool'}.
+            who looks after {tool}.
           </p>
         </section>
       )}
+      {guides.map((g) => (
+        <RunGuideView
+          key={g.tool_name}
+          guide={g.guide}
+          title={
+            outcome === 'not_bridgeable'
+              ? `What you can already use: ${g.tool_name}`
+              : `How to run ${g.tool_name}`
+          }
+        />
+      ))}
       {outcome === 'no_match' && (
         <section className="solve-part">
           <h3>What you can do</h3>
           <p>
-            Describe the problem in other words and try again, or tell the 1Stop admin what you
-            need so a tool can be built.
+            If 1Stop understood you wrongly, say it in other words. Otherwise tell the 1Stop admin
+            what you need, so a tool can be built.
           </p>
         </section>
       )}

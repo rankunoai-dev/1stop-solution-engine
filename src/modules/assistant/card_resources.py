@@ -1,8 +1,8 @@
 """What the prompt card pipeline knows about the chosen tool.
 
 ``load_facts`` reads the approved tool card and the tool's introduction, which is
-enough to judge the gap.  ``gather_resources`` then searches the tool's documents for
-the problem and the gap, with the same search as the chat.
+the start.  ``gather_resources`` then searches the tool's documents for the needs of the
+user, with the same search as the chat.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from src.core.schemas import StrictModel
 from src.modules.catalog.review import get_card
 from src.modules.catalog.schemas import CardState, ToolCard
 from src.modules.platform.tables import t_sources, t_tools
-from src.modules.retrieval.confidence import QueryEmbedder
 from src.modules.retrieval.hybrid import (
     ChunkMatch,
     RetrievalParams,
@@ -33,6 +32,7 @@ from src.modules.retrieval.ranking import (
     merge_matches,
     rank_chunks,
 )
+from src.modules.retrieval.tool_search import QueryEmbedder
 
 __all__ = ["ResourceDoc", "ToolFacts", "ToolResources", "gather_resources", "load_facts"]
 

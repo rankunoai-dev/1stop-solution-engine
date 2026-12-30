@@ -64,7 +64,7 @@ This document lists what is not built, not connected, not good enough yet, or no
 | Prompt cards in the chat | Not built. They have their own page, **Solve a problem**; the chat does not use them yet. |
 | Checking a changed tool that a user sends back (R2.5) | Not built. The address exists and answers "not built yet". Until then the card tells the user to send the files to the maintainer. |
 | Telling the maintainer about problems that no tool solves (D-25) | Not built. |
-| The borders of 40% and 80% | First guesses. All seven sample problems land in the right group with the real search model, but they were written for the dummy tools. Check the borders with real tools and real questions. An admin page for them does not exist; they are in `settings_kv` under `match_thresholds`. |
+| Quality of the verdicts | Tried, not measured. The 20 sample problems were written for the dummy tools. Real requests, labelled by people who know the tools, are needed to say how often a verdict is right. The borders of 40% and 80% (D-30) are no longer used. |
 | Quality of the cards | Only tried, not measured. Google Gemini wrote four cards for the dummy tools, and all four passed the check in the last run. Nobody has given a card to an AI and used the changed tool yet. |
 | Final design | Open. The steps run in a fixed order today. Whether some of them become agents is still to be decided. |
 

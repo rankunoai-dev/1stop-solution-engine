@@ -9,24 +9,22 @@ import type { PromptCardResult } from '../src/api/types'
 
 const BASE: PromptCardResult = {
   outcome: 'no_match',
-  match_state: 'no_match',
-  score_percent: 10,
   message: '',
+  goal: null,
+  needs: [],
+  limits: [],
+  explanation: null,
   tool_id: null,
   tool_name: null,
-  requirements: [],
-  missing_words: [],
+  contact: null,
+  guides: [],
   card: null,
-  explanation: null,
-  guide: null,
   your_steps: [],
   paste_text: null,
-  contact: null,
-  partial_percent: 40,
-  full_percent: 80,
   steps: [],
   cached: false,
 }
+const NEED = { text: 'Sort by date', tool_name: 'CSV Cleaner', evidence: null, how: null }
 
 async function solve(result: Partial<PromptCardResult>) {
   vi.spyOn(client.api, 'solveProblem').mockResolvedValue({ ...BASE, ...result })
@@ -54,9 +52,8 @@ describe('SolvePage', () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     const title = await solve({
       outcome: 'prompt_card',
-      match_state: 'partial_match',
       tool_name: 'CSV Cleaner',
-      requirements: [{ text: 'Sort by date', score: 0.1 }],
+      needs: [{ ...NEED, status: 'prompt' }],
       your_steps: ['Open Claude'],
       paste_text: 'the whole card',
       card: {
@@ -64,8 +61,8 @@ describe('SolvePage', () => {
         files_to_read: ['clean.py'], verification: ['Rows are sorted'],
       },
     })
-    expect(title).toHaveTextContent('CSV Cleaner is close, and you can add the rest')
-    expect(screen.getByText('Missing')).toBeInTheDocument()
+    expect(title).toHaveTextContent('CSV Cleaner is close, and you can add the rest with a prompt')
+    expect(screen.getByText('Add with a prompt')).toBeInTheDocument()
     expect(screen.getByText('Rows are sorted')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Copy the card' }))
     expect(writeText).toHaveBeenCalledWith('the whole card')
@@ -79,19 +76,32 @@ describe('SolvePage', () => {
   })
 
   it('says so when no tool fits', async () => {
-    expect(await solve({})).toHaveTextContent('No RankUno tool does this yet')
-    expect(screen.getByText(/10% match, and at least 40% is needed/)).toBeInTheDocument()
-    expect(screen.queryByText(/of your problem is covered/)).toBeNull()
+    const none = { ...NEED, tool_name: null, status: 'none' as const }
+    expect(await solve({ needs: [none] })).toHaveTextContent('No RankUno tool does this yet')
+    expect(screen.getByText('No tool')).toBeInTheDocument()
+  })
+
+  it('asks back when the request is unclear', async () => {
+    expect(await solve({ outcome: 'unclear', message: 'Which report?' })).toHaveTextContent('One question')
+    expect(screen.getByText('Which report?')).toBeInTheDocument()
   })
 
   it('shows the command of a run guide', async () => {
     await solve({
       outcome: 'run_guide',
       tool_name: 'CSV Cleaner',
-      guide: '1. Unpack it.\n2. Type this:\n\n       python clean.py\n\n**You should see:** A file.',
+      needs: [{ ...NEED, status: 'covered', evidence: 'It sorts rows.', how: 'Add --sort' }],
+      guides: [
+        {
+          tool_name: 'CSV Cleaner',
+          guide: '1. Unpack it.\n2. Type this:\n\n       python clean.py\n\n**You should see:** A file.',
+        },
+      ],
     })
     expect(screen.getByText('python clean.py')).toBeInTheDocument()
     expect(screen.getByText('A file.')).toBeInTheDocument()
+    expect(screen.getByText(/It sorts rows/)).toBeInTheDocument()
+    expect(screen.getByText('Add --sort')).toBeInTheDocument()
   })
 })
 

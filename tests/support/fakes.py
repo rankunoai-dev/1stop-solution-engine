@@ -31,7 +31,7 @@ class WordEmbedder:
 class ScriptedLLM:
     """Gives the next prepared reply for each role and remembers what it was asked.
 
-    The role is read from the first line of the system prompt: judge, writer or checker.
+    The role is read from the first line of the system prompt: reader, judge, writer or checker.
     """
 
     def __init__(self, **replies: list[Any]) -> None:
@@ -47,7 +47,7 @@ class ScriptedLLM:
 
     async def stream(self, messages: list[Message], **_: Any) -> AsyncGenerator[Delta, None]:
         first_line = messages[0].content.splitlines()[0].lower()
-        role = next(r for r in ("judge", "writer", "checker") if r in first_line)
+        role = next(r for r in ("reader", "judge", "writer", "checker") if r in first_line)
         self.asked.append((role, messages[-1].content))
         reply = self._replies[role].pop(0)
         if isinstance(reply, Exception):

@@ -51,8 +51,8 @@ export function SolvePage() {
       <main className="solve-page">
         <h1 className="tools-page__title">Solve a problem</h1>
         <p className="tools-page__subtitle">
-          Say what you need. 1Stop finds the closest tool, and if something is missing it writes
-          the instructions for adding it.
+          Say what you want to get done, in your own words. 1Stop checks whether our tools can do
+          it, and if a small part is missing it writes a prompt that adds it.
         </p>
         <form className="solve-form" onSubmit={(e) => { void solve(e) }}>
           <label className="form-label" htmlFor="problem">What do you need to get done?</label>
@@ -62,7 +62,7 @@ export function SolvePage() {
             rows={4}
             maxLength={4000}
             value={problem}
-            placeholder="One sentence for each thing you need."
+            placeholder="For example: clean up my CSV export and sort it by date"
             onChange={(e) => setProblem(e.target.value)}
           />
           <div className="solve-form__row">
@@ -92,7 +92,8 @@ export function SolvePage() {
         <div role="status">
           {working && (
             <p className="tools-page__status">
-              Comparing your problem with the tools. Writing a card can take up to a minute.
+              Reading your request and checking it against our tools. Writing a prompt card can take up to
+              a minute.
             </p>
           )}
         </div>

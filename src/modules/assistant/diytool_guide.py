@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from typing import Protocol
 
 from src.modules.assistant.card_generator import PromptCard, render_part_a, render_part_b
 from src.modules.assistant.card_resources import ToolFacts, ToolResources
@@ -10,9 +12,25 @@ from src.modules.assistant.card_resources import ToolFacts, ToolResources
 __all__ = ["card_message", "no_match_message", "not_bridgeable_message", "run_guide_message"]
 
 
-def run_guide_message(facts: ToolFacts, guide: str) -> str:
-    """Return the message for a tool that already does the job."""
-    return f"**{facts.name}** already does this. You can use it as it is.\n\n{guide}"
+class _Guide(Protocol):
+    @property
+    def tool_name(self) -> str: ...
+
+    @property
+    def guide(self) -> str: ...
+
+
+def _all_guides(guides: Sequence[_Guide]) -> str:
+    if len(guides) == 1:
+        return guides[0].guide
+    return "\n\n".join(f"### {g.tool_name}\n\n{g.guide}" for g in guides)
+
+
+def run_guide_message(guides: Sequence[_Guide]) -> str:
+    """Return the message when our tools already do everything."""
+    names = " and ".join(f"**{g.tool_name}**" for g in guides)
+    verb = "already does this" if len(guides) == 1 else "together already do this"
+    return f"{names} {verb}, without any change.\n\n{_all_guides(guides)}"
 
 
 def no_match_message() -> str:
@@ -23,14 +41,17 @@ def no_match_message() -> str:
     )
 
 
-def not_bridgeable_message(facts: ToolFacts, explanation: str) -> str:
+def not_bridgeable_message(facts: ToolFacts, explanation: str, guides: Sequence[_Guide]) -> str:
     """Return the message for a gap that needs a developer."""
     contact = facts.maintainer_email or "the 1Stop admin"
-    return (
+    message = (
         f"**{facts.name}** comes closest, but it does not do everything you need.\n\n"
         f"{explanation}\n\n"
-        f"This is too big a change to do yourself. Please ask {contact} about it."
+        f"The missing part is too big a change to do yourself. Please ask {contact} about it."
     )
+    if guides:
+        message += f"\n\nWhat you can already use:\n\n{_all_guides(guides)}"
+    return message
 
 
 def card_message(card: PromptCard, resources: ToolResources, explanation: str) -> str:

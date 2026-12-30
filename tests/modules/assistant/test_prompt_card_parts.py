@@ -8,7 +8,6 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from src.modules.assistant.adaptability import AdaptabilityResult
 from src.modules.assistant.card_generator import (
     ALWAYS_FORBIDDEN,
     CardDraft,
@@ -18,6 +17,8 @@ from src.modules.assistant.card_generator import (
 )
 from src.modules.assistant.card_resources import ResourceDoc, ToolFacts, ToolResources
 from src.modules.assistant.card_verifier import code_problems
+from src.modules.assistant.intent import Intent
+from src.modules.assistant.needs_judge import NeedVerdict, Overall, overall
 from src.modules.assistant.run_guide import template_guide
 from src.modules.catalog.schemas import ToolCard
 
@@ -70,16 +71,36 @@ def _card(**changes: Any) -> PromptCard:
     return PromptCard.from_draft(CardDraft.model_validate({**DRAFT, **changes}))
 
 
-# -- Judge -------------------------------------------------------------------
+# -- Intent and judge --------------------------------------------------------
 
 
-def test_too_complex_cannot_be_bridgeable() -> None:
+@pytest.mark.parametrize(
+    "reply", [{"clear": True, "goal": "x"}, {"clear": True, "needs": ["x"]}, {"clear": False}]
+)
+def test_an_incomplete_intent_is_refused(reply: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
-        AdaptabilityResult(
-            bridgeable=True, complexity="too_complex", gap="x", plain_explanation="y"
-        )
-    with pytest.raises(ValidationError):
-        AdaptabilityResult(bridgeable=False, complexity="config", gap="x", plain_explanation="y")
+        Intent.model_validate(reply)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        (["covered:A", "covered:B"], Overall.READY),
+        (["covered:A", "prompt:A"], Overall.PROMPT),
+        (["prompt:A", "prompt:A"], Overall.PROMPT),
+        (["prompt:A", "prompt:B"], Overall.TOO_BIG),
+        (["covered:A", "too_big:A"], Overall.TOO_BIG),
+        (["prompt:A", "none:"], Overall.TOO_BIG),
+        (["covered:A", "none:"], Overall.TOO_BIG),
+        (["none:", "none:"], Overall.NONE),
+    ],
+)
+def test_the_verdicts_decide_the_result(statuses: list[str], expected: Overall) -> None:
+    verdicts = []
+    for n, item in enumerate(statuses, start=1):
+        status, tool = item.split(":")
+        verdicts.append(NeedVerdict.model_validate({"need": n, "status": status, "tool": tool}))
+    assert overall(verdicts) is expected
 
 
 # -- Card --------------------------------------------------------------------

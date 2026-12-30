@@ -1,7 +1,20 @@
-{"id": "full-1", "problem": "Remove duplicate rows from a CSV file. Trim extra spaces in every column.", "tool": "csv-cleaner", "state": "full_match"}
-{"id": "full-2", "problem": "Find broken links on a website and save the list as a CSV file.", "tool": "link-checker", "state": "full_match"}
-{"id": "partial-1", "problem": "Write page titles and meta descriptions for a list of web pages. Write them in German.", "tool": "meta-writer", "state": "partial_match"}
-{"id": "partial-2", "problem": "Remove duplicate rows from a CSV file. Sort the rows by date.", "tool": "csv-cleaner", "state": "partial_match"}
-{"id": "partial-3", "problem": "Email the weekly PDF report to a client. Post the same report to our Slack channel.", "tool": "report-mailer", "state": "partial_match"}
-{"id": "none-1", "problem": "Transcribe podcast audio recordings and translate the speech into Hindi subtitles.", "tool": null, "state": "no_match"}
-{"id": "none-2", "problem": "Book meeting rooms and order lunch for visitors.", "tool": null, "state": "no_match"}
+{"id": "ready-1", "problem": "Remove duplicate rows from a CSV file. Trim extra spaces in every column.", "outcome": "run_guide"}
+{"id": "ready-2", "problem": "Find broken links on a website and save the list as a CSV file.", "outcome": "run_guide"}
+{"id": "ready-3", "problem": "Tidy up a CSV export. Get rid of repeated lines and blank ones.", "outcome": "run_guide"}
+{"id": "ready-story", "problem": "Hi, I am from the marketing team and we have a big launch next week. Can you remove the duplicate rows from my CSV file?", "outcome": "run_guide"}
+{"id": "ready-words", "problem": "dedupe my csv", "outcome": "run_guide"}
+{"id": "ready-typos", "problem": "remove duplicat rowz from a CVS file", "outcome": "run_guide"}
+{"id": "ready-option", "problem": "Clean my CSV file and make the column headers lower case with underscores.", "outcome": "run_guide"}
+{"id": "ready-two-tools", "problem": "Find the broken links on my website and save them as CSV. Then remove duplicate rows from that CSV.", "outcome": "run_guide"}
+{"id": "card-1", "problem": "Remove duplicate rows from a CSV file. Then sort the rows by date.", "outcome": "prompt_card"}
+{"id": "card-2", "problem": "Write page titles and meta descriptions for a list of web pages. Write them in German.", "outcome": "prompt_card"}
+{"id": "card-3", "problem": "Find broken links on a website. Skip all links that point to PDF files.", "outcome": "prompt_card"}
+{"id": "card-4", "problem": "Email the weekly PDF report to a list of people. Send it on Friday instead of Monday.", "outcome": "prompt_card"}
+{"id": "big-1", "problem": "Email the weekly PDF report to a client. Post the same report to our Slack channel.", "outcome": "not_bridgeable"}
+{"id": "big-2", "problem": "Find broken links on a website. Repair them automatically in WordPress.", "outcome": "not_bridgeable"}
+{"id": "big-3", "problem": "Remove duplicate rows from a CSV file. Upload the clean file to our Salesforce account.", "outcome": "not_bridgeable"}
+{"id": "none-1", "problem": "Turn podcast recordings into Hindi subtitles.", "outcome": "no_match"}
+{"id": "none-2", "problem": "Book meeting rooms and order lunch for visitors.", "outcome": "no_match"}
+{"id": "none-words", "problem": "Design a logo for a new brand.", "outcome": "no_match"}
+{"id": "unclear-1", "problem": "report", "outcome": "unclear"}
+{"id": "unclear-not", "problem": "Do not remove duplicate rows from a CSV file.", "outcome": "unclear"}

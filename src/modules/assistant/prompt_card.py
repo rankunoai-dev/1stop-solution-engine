@@ -2,14 +2,14 @@
 
 The code decides the order, and every AI call has one small job:
 
-1. match score       code   which tool fits, and how much of the problem it covers
-2. judge             1 AI   can the user close the gap?
-3. gather resources  code   the tool's documents about the problem and the gap
-4. card writer       1 AI   the parts of the card
+1. understand        1 AI   the goal, the separate needs and the limits
+2. find tools        code   the few tools whose documents fit the needs best
+3. needs judge       1 AI   per need: covered, a prompt can add it, too big, or no tool
+4. card writer       1 AI   the parts of the card, only when a prompt can close the gap
 5. verifier          code, then 1 AI
 
-A full match skips to the run guide, no match stops after step 1, and both are free.
-A card that fails step 5 is written once more, so one problem costs at most five calls.
+The result follows from the verdicts by a fixed rule (``needs_judge.overall``).  Steps 3 to
+5 are tried twice at most, so one problem costs at most seven calls, and most cost two.
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ import uuid
 from collections.abc import Callable
 from enum import StrEnum
 
+import sqlalchemy as sa
 from pydantic import Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.core.errors import IntegrationError, ProviderBusyError
 from src.core.schemas import StrictModel
 from src.integrations.llm.base import LLMProvider
-from src.modules.assistant.adaptability import judge_adaptability
 from src.modules.assistant.cache import cache_lookup, cache_write
 from src.modules.assistant.card_generator import (
     PromptCard,
@@ -37,7 +37,6 @@ from src.modules.assistant.card_generator import (
     write_card,
 )
 from src.modules.assistant.card_resources import (
-    ResourceDoc,
     ToolFacts,
     ToolResources,
     gather_resources,
@@ -50,29 +49,29 @@ from src.modules.assistant.diytool_guide import (
     not_bridgeable_message,
     run_guide_message,
 )
+from src.modules.assistant.intent import Intent, describe_request, understand
+from src.modules.assistant.needs_judge import (
+    Judgement,
+    NeedStatus,
+    Overall,
+    judge_needs,
+    overall,
+)
 from src.modules.assistant.run_guide import fallback_guide, template_guide, write_guide
 from src.modules.assistant.structured_call import BadReplyError, Connect, StructuredLLM
 from src.modules.platform.settings import OneStopSettings
 from src.modules.platform.spend import CapExceededError, PersistedSpendGuard
-from src.modules.retrieval.confidence import (
-    MatchState,
-    MatchThresholds,
-    QueryEmbedder,
-    RequirementScore,
-    ToolMatch,
-    find_best_tool,
-    load_thresholds,
-    score_to_state,
-)
+from src.modules.platform.tables import t_documents, t_tool_cards, t_tools
+from src.modules.retrieval.tool_search import QueryEmbedder, find_tools
 
-__all__ = ["Outcome", "PromptCardPipeline", "PromptCardResult"]
+__all__ = ["NeedResult", "Outcome", "PromptCardPipeline", "PromptCardResult", "ToolGuide"]
 
 _logger = logging.getLogger(__name__)
 
 MAX_CARD_TRIES = 2
 
 # Raise this when results saved by older code or prompts must not be used any more.
-_CACHE_VERSION = 2
+_CACHE_VERSION = 3
 
 
 class Outcome(StrEnum):
@@ -82,33 +81,48 @@ class Outcome(StrEnum):
     PROMPT_CARD = "prompt_card"
     NOT_BRIDGEABLE = "not_bridgeable"
     NO_MATCH = "no_match"
+    UNCLEAR = "unclear"
     CAP_REACHED = "cap_reached"
     FAILED = "failed"
+
+
+class NeedResult(StrictModel):
+    """One thing the user needs, and how far our tools get with it."""
+
+    text: str
+    status: NeedStatus
+    tool_name: str | None = None
+    evidence: str | None = None
+    how: str | None = None
+
+
+class ToolGuide(StrictModel):
+    """How to run one tool."""
+
+    tool_name: str
+    guide: str
 
 
 class PromptCardResult(StrictModel):
     """What the user gets, and how it came about.
 
-    ``message`` is the whole answer as one text.  The fields after ``card`` hold the same
-    answer in parts, for the screen.
+    ``message`` is the whole answer as one text.  The other fields hold the same answer in
+    parts, for the screen.
     """
 
     outcome: Outcome
-    match_state: MatchState
-    score_percent: int
     message: str
+    goal: str | None = None
+    needs: list[NeedResult] = Field(default_factory=list)
+    limits: list[str] = Field(default_factory=list)
+    explanation: str | None = None
     tool_id: uuid.UUID | None = None
     tool_name: str | None = None
-    requirements: list[RequirementScore] = Field(default_factory=list)
-    missing_words: list[str] = Field(default_factory=list)
+    contact: str | None = None
+    guides: list[ToolGuide] = Field(default_factory=list)
     card: PromptCard | None = None
-    explanation: str | None = None
-    guide: str | None = None
     your_steps: list[str] = Field(default_factory=list)
     paste_text: str | None = None
-    contact: str | None = None
-    partial_percent: int = 40
-    full_percent: int = 80
     steps: list[str] = Field(default_factory=list)
     cached: bool = False
 
@@ -116,47 +130,44 @@ class PromptCardResult(StrictModel):
 class _Run:
     """The state of one run: what is known so far and which steps were done."""
 
-    def __init__(self, problem: str, space_id: uuid.UUID, can_see_restricted: bool) -> None:
+    def __init__(
+        self,
+        problem: str,
+        space_id: uuid.UUID,
+        tool_id: uuid.UUID | None,
+        can_see_restricted: bool,
+    ) -> None:
         self.problem = problem
         self.space_id = space_id
+        self.tool_id = tool_id
         self.can_see_restricted = can_see_restricted
-        self.steps = ["match_score"]
-        self.used: list[ResourceDoc] = []
-        self.asked_ai = False
-        self.match: ToolMatch | None = None
-        self.facts: ToolFacts | None = None
-        self.state = MatchState.NONE
-        self.score = 0.0
-        self.thresholds = MatchThresholds()
+        self.steps: list[str] = []
+        self.intent: Intent | None = None
+        self.needs: list[NeedResult] = []
+        self.candidates: list[ToolResources] = []
+        self.explanation: str | None = None
+        self.main: ToolFacts | None = None
 
     def result(
-        self,
-        outcome: Outcome,
-        message: str,
-        *,
-        explanation: str | None = None,
-        guide: str | None = None,
+        self, outcome: Outcome, message: str, *, guides: list[ToolGuide] | None = None
     ) -> PromptCardResult:
         return PromptCardResult(
             outcome=outcome,
-            match_state=self.state,
-            score_percent=round(self.score * 100),
             message=message,
-            tool_id=self.facts.tool_id if self.facts else None,
-            tool_name=self.facts.name if self.facts else None,
-            requirements=self.match.requirements if self.match else [],
-            missing_words=self.match.missing_words if self.match else [],
-            explanation=explanation,
-            guide=guide,
-            contact=self.facts.maintainer_email if self.facts else None,
-            partial_percent=round(self.thresholds.partial * 100),
-            full_percent=round(self.thresholds.full * 100),
+            goal=self.intent.goal or None if self.intent else None,
+            needs=self.needs,
+            limits=self.intent.limits if self.intent else [],
+            explanation=self.explanation,
+            tool_id=self.main.tool_id if self.main else None,
+            tool_name=self.main.name if self.main else None,
+            contact=self.main.maintainer_email if self.main else None,
+            guides=guides or [],
             steps=self.steps,
         )
 
 
 class PromptCardPipeline:
-    """Turns a problem into a run guide, a prompt card or an honest no.
+    """Turns a problem into a run guide, a prompt card, a question or an honest no.
 
     Args:
         connect: Opens a short database transaction.
@@ -197,17 +208,9 @@ class PromptCardPipeline:
             can_see_restricted: True for admins.
             session_id: Login session that the cost belongs to.
         """
-        run = _Run(problem, space_id, can_see_restricted)
+        run = _Run(problem, space_id, tool_id, can_see_restricted)
         async with self._connect() as conn:
-            await self._match(conn, run, tool_id)
-            if run.match is None or run.facts is None:
-                return run.result(Outcome.NO_MATCH, no_match_message())
-            if run.state is MatchState.FULL and (guide := template_guide(run.facts)):
-                run.steps.append("run_guide")
-                return run.result(
-                    Outcome.RUN_GUIDE, run_guide_message(run.facts, guide), guide=guide
-                )
-            key = self._cache_key(run)
+            key = await self._cache_key(conn, run)
             if (saved := await _load(conn, key)) is not None:
                 return saved
 
@@ -221,7 +224,7 @@ class PromptCardPipeline:
             session_id=session_id,
         )
         try:
-            result = await self._with_ai(llm, run, run.match, run.facts)
+            result = await self._steps(llm, run)
         except CapExceededError:
             return run.result(
                 Outcome.CAP_REACHED,
@@ -241,10 +244,10 @@ class PromptCardPipeline:
                 await aclose()
 
         # The key does not say who asked, so nothing from restricted documents is saved.
-        saveable = result.outcome is not Outcome.FAILED and run.asked_ai
-        if saveable and not any(d.restricted for d in run.used):
+        used = [d for candidate in run.candidates for d in candidate.all_docs]
+        if result.outcome is not Outcome.FAILED and not any(d.restricted for d in used):
             async with self._connect() as conn:
-                chunks = list(dict.fromkeys(d.chunk_id for d in run.used))
+                chunks = list(dict.fromkeys(d.chunk_id for d in used))
                 await cache_write(conn, space_id, key, result.model_dump_json(), chunks)
         return result
 
@@ -252,63 +255,111 @@ class PromptCardPipeline:
     def _model(self) -> str:
         return self._settings.llm_model or "llama3.2"
 
-    async def _match(self, conn: AsyncConnection, run: _Run, tool_id: uuid.UUID | None) -> None:
-        """Step 1: find the best tool; keep it only if it covers enough."""
-        thresholds = run.thresholds = await load_thresholds(conn)
-        match = await find_best_tool(
-            conn,
-            self._embedder,
-            run.space_id,
-            run.problem,
-            tool_id=tool_id,
-            can_see_restricted=run.can_see_restricted,
+    async def _steps(self, llm: StructuredLLM, run: _Run) -> PromptCardResult:
+        """Do the steps in their fixed order and stop as soon as the answer is known."""
+        run.steps.append("understand")
+        run.intent = intent = await understand(llm, run.problem)
+        if not intent.clear:
+            return run.result(Outcome.UNCLEAR, intent.question)
+
+        run.steps.append("find_tools")
+        await self._find(run, intent.needs)
+        if not run.candidates:
+            run.needs = [NeedResult(text=n, status=NeedStatus.NONE) for n in intent.needs]
+            return run.result(Outcome.NO_MATCH, no_match_message())
+
+        run.steps.append("needs_judge")
+        request = describe_request(run.problem, intent)
+        judgement = await judge_needs(
+            llm, request, len(intent.needs), len(intent.limits), run.candidates
         )
-        if match is None:
-            return
-        run.score = match.score(thresholds)
-        run.state = score_to_state(run.score, thresholds)
-        if run.state is MatchState.NONE:
-            return
-        run.match = match
-        run.facts = await load_facts(conn, match.tool_id, can_see_restricted=run.can_see_restricted)
-        run.used = list(run.facts.introduction)
+        self._keep(run, intent, judgement)
+        verdict = overall(judgement.verdicts)
+        if verdict is Overall.NONE or run.main is None:
+            return run.result(Outcome.NO_MATCH, no_match_message())
+        if verdict is Overall.PROMPT:
+            return await self._card(llm, run, request, judgement)
 
-    async def _with_ai(
-        self, llm: StructuredLLM, run: _Run, match: ToolMatch, facts: ToolFacts
-    ) -> PromptCardResult:
-        """Steps 2 to 5."""
-        if run.state is MatchState.FULL:
-            return await self._run_guide(llm, run, facts)
+        # Also with a gap that is too big, the user can already use what is there.
+        guides = await self._guides(llm, run)
+        if verdict is Overall.READY:
+            return run.result(Outcome.RUN_GUIDE, run_guide_message(guides), guides=guides)
+        return run.result(
+            Outcome.NOT_BRIDGEABLE,
+            not_bridgeable_message(run.main, judgement.plain_explanation, guides),
+            guides=guides,
+        )
 
-        run.steps.append("adaptability_judge")
-        verdict = await judge_adaptability(llm, run.problem, match, facts)
-        run.asked_ai = True
-        if verdict.complexity == "none":
-            return await self._run_guide(llm, run, facts)
-        if not verdict.bridgeable:
-            return run.result(
-                Outcome.NOT_BRIDGEABLE,
-                not_bridgeable_message(facts, verdict.plain_explanation),
-                explanation=verdict.plain_explanation,
+    async def _find(self, run: _Run, needs: list[str]) -> None:
+        """Step 2: collect the tools worth judging, with their documents on the needs."""
+        async with self._connect() as conn:
+            if run.tool_id is not None:
+                found = [run.tool_id]
+            else:
+                found = await find_tools(
+                    conn,
+                    self._embedder,
+                    run.space_id,
+                    needs,
+                    can_see_restricted=run.can_see_restricted,
+                )
+            for tool_id in found:
+                facts = await load_facts(conn, tool_id, can_see_restricted=run.can_see_restricted)
+                tool = await gather_resources(
+                    conn,
+                    self._embedder,
+                    run.space_id,
+                    facts,
+                    needs,
+                    can_see_restricted=run.can_see_restricted,
+                )
+                if tool.all_docs:
+                    run.candidates.append(tool)
+
+    @staticmethod
+    def _keep(run: _Run, intent: Intent, judgement: Judgement) -> None:
+        """Remember the verdicts and choose the tool that the answer is about.
+
+        That is the tool with the gap, because its maintainer is the one to ask.
+        """
+        run.explanation = judgement.plain_explanation
+        run.needs = [
+            NeedResult(
+                text=intent.needs[v.need - 1],
+                status=v.status,
+                tool_name=v.tool or None if v.status is not NeedStatus.NONE else None,
+                evidence=v.evidence or None if v.status is NeedStatus.COVERED else None,
+                how=v.how or None if v.status is NeedStatus.COVERED else None,
             )
+            for v in judgement.verdicts
+        ]
+        by_name = {c.facts.name: c.facts for c in run.candidates}
+        for status in (NeedStatus.PROMPT, NeedStatus.TOO_BIG, NeedStatus.COVERED):
+            for need in run.needs:
+                if need.status is status and need.tool_name:
+                    run.main = by_name[need.tool_name]
+                    return
 
-        resources = await self._gather(run, facts, [run.problem, verdict.gap])
+    async def _card(
+        self, llm: StructuredLLM, run: _Run, request: str, judgement: Judgement
+    ) -> PromptCardResult:
+        """Steps 4 and 5: write the card and check it."""
+        assert run.main is not None  # noqa: S101
+        facts = run.main
+        resources = next(c for c in run.candidates if c.facts.tool_id == facts.tool_id)
         findings: list[str] = []
         for _ in range(MAX_CARD_TRIES):
             run.steps.append("card_writer")
             try:
-                card = await write_card(llm, run.problem, verdict.gap, resources, findings=findings)
+                card = await write_card(llm, request, judgement.gap, resources, findings=findings)
             except BadReplyError as exc:
                 findings = [str(exc)]
                 continue
             run.steps.append("verifier")
-            findings = await verify_card(llm, run.problem, card, resources)
+            findings = await verify_card(llm, request, card, resources)
             if not findings:
-                message = card_message(card, resources, verdict.plain_explanation)
-                result = run.result(
-                    Outcome.PROMPT_CARD, message, explanation=verdict.plain_explanation
-                )
-                return result.model_copy(
+                message = card_message(card, resources, judgement.plain_explanation)
+                return run.result(Outcome.PROMPT_CARD, message).model_copy(
                     update={
                         "card": card,
                         "your_steps": part_a_steps(facts),
@@ -323,45 +374,46 @@ class PromptCardPipeline:
             f" our check, so we do not show them. Please ask {contact}.",
         )
 
-    async def _run_guide(self, llm: StructuredLLM, run: _Run, facts: ToolFacts) -> PromptCardResult:
-        """Return the run guide, written by the AI only when no template fits."""
-        guide = template_guide(facts)
-        if guide is None:
-            resources = await self._gather(run, facts, [f"How to install and run {facts.name}"])
-            guide = await write_guide(llm, resources)
-            run.asked_ai = run.asked_ai or guide is not None
-        run.steps.append("run_guide")
-        guide = guide or fallback_guide(facts)
-        return run.result(Outcome.RUN_GUIDE, run_guide_message(facts, guide), guide=guide)
-
-    async def _gather(self, run: _Run, facts: ToolFacts, questions: list[str]) -> ToolResources:
-        """Step 3: search the tool's documents."""
-        run.steps.append("gather_resources")
-        async with self._connect() as conn:
-            resources = await gather_resources(
-                conn,
-                self._embedder,
-                run.space_id,
-                facts,
-                questions,
-                can_see_restricted=run.can_see_restricted,
+    async def _guides(self, llm: StructuredLLM, run: _Run) -> list[ToolGuide]:
+        """Return how to run every tool that covers a need, in the order of the needs."""
+        covered = [n for n in run.needs if n.status is NeedStatus.COVERED]
+        guides = []
+        for name in dict.fromkeys(n.tool_name for n in covered):
+            tool = next(c for c in run.candidates if c.facts.name == name)
+            guide = template_guide(tool.facts) or await write_guide(llm, tool)
+            guides.append(
+                ToolGuide(tool_name=tool.facts.name, guide=guide or fallback_guide(tool.facts))
             )
-        run.used = resources.all_docs
-        return resources
+        if guides:
+            run.steps.append("run_guide")
+        return guides
 
-    def _cache_key(self, run: _Run) -> str:
-        """Return a key that changes when the tool, its card, its score or the model does."""
-        assert run.facts is not None and run.match is not None  # noqa: S101
+    async def _cache_key(self, conn: AsyncConnection, run: _Run) -> str:
+        """Return a key that changes when a tool, a card, a document or the model does."""
+        in_space = sa.select(t_tools.c.id).where(t_tools.c.space_id == run.space_id)
+        cards = await conn.execute(
+            sa.select(sa.func.count(), sa.func.sum(t_tool_cards.c.version)).where(
+                t_tool_cards.c.tool_id.in_(in_space)
+            )
+        )
+        documents = await conn.execute(
+            sa.select(
+                sa.func.md5(
+                    sa.func.string_agg(
+                        sa.cast(t_documents.c.current_version_id, sa.Text),
+                        sa.literal_column("',' ORDER BY id"),
+                    )
+                )
+            ).where(t_documents.c.space_id == run.space_id, ~t_documents.c.is_deleted)
+        )
         payload = {
             "kind": "prompt_card",
             "version": _CACHE_VERSION,
             "space": str(run.space_id),
             "problem": re.sub(r"\s+", " ", run.problem.lower()).strip(),
-            "tool": str(run.facts.tool_id),
-            "card_version": run.facts.card_version,
-            "state": run.state,
-            "scores": [r.score for r in run.match.requirements],
-            "missing": run.match.missing_words,
+            "tool": str(run.tool_id),
+            "cards": [str(v) for v in cards.one()],
+            "documents": str(documents.scalar_one()),
             "model": f"{self._settings.llm_provider}/{self._model}",
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()

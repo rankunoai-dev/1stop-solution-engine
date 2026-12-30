@@ -241,6 +241,7 @@ export type SolveOutcome =
   | 'prompt_card'
   | 'not_bridgeable'
   | 'no_match'
+  | 'unclear'
   | 'cap_reached'
   | 'failed'
 export interface PromptCard {
@@ -251,23 +252,28 @@ export interface PromptCard {
   files_to_read: string[]
   verification: string[]
 }
+export type NeedStatus = 'covered' | 'prompt' | 'too_big' | 'none'
+export interface NeedResult {
+  text: string
+  status: NeedStatus
+  tool_name: string | null
+  evidence: string | null
+  how: string | null
+}
 export interface PromptCardResult {
   outcome: SolveOutcome
-  match_state: 'full_match' | 'partial_match' | 'no_match'
-  score_percent: number
   message: string
+  goal: string | null
+  needs: NeedResult[]
+  limits: string[]
+  explanation: string | null
   tool_id: string | null
   tool_name: string | null
-  requirements: { text: string; score: number }[]
-  missing_words: string[]
+  contact: string | null
+  guides: { tool_name: string; guide: string }[]
   card: PromptCard | null
-  explanation: string | null
-  guide: string | null
   your_steps: string[]
   paste_text: string | null
-  contact: string | null
-  partial_percent: number
-  full_percent: number
   steps: string[]
   cached: boolean
 }

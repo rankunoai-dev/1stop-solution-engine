@@ -23,30 +23,46 @@ from src.modules.assistant.prompt_card import Outcome, PromptCardPipeline, Promp
 from src.modules.catalog.schemas import ToolCard
 from src.modules.platform.settings import OneStopSettings
 from src.modules.platform.spend import CapExceededError, PersistedSpendGuard
-from src.modules.retrieval.confidence import MatchThresholds, RequirementScore, ToolMatch
 from tests.modules.assistant.test_prompt_card_parts import DRAFT, _resources
 from tests.support.fakes import ScriptedLLM, WordEmbedder
 
-JUDGED: dict[str, Any] = {"gap": "No sorting.", "plain_explanation": "One option is missing."}
-SMALL = {"bridgeable": True, "complexity": "code_small", **JUDGED}
-NOTHING = {"bridgeable": True, "complexity": "none", **JUDGED}
-TOO_BIG = {"bridgeable": False, "complexity": "too_complex", **JUDGED}
+CLEAR: dict[str, Any] = {"clear": True, "goal": "Sorted rows.", "needs": ["Sort the rows"]}
+UNCLEAR = {"clear": False, "question": "Which report?"}
 GOOD = {"ok": True, "problems": []}
 BAD = {"ok": False, "problems": ["Which column?"]}
 
 
+def _judged(status: str, **changes: Any) -> dict[str, Any]:
+    quote = "`clean.py` is the whole tool" if status == "covered" else ""
+    tool = "" if status == "none" else "CSV Cleaner"
+    verdict = {"need": 1, "status": status, "tool": tool, "evidence": quote, "how": ""}
+    verdict["blocker"] = "new_service" if status == "too_big" else ""
+    return {
+        "verdicts": [{**verdict, **changes}],
+        "gap": "No sorting." if status == "prompt" else "",
+        "plain_explanation": "One option is missing.",
+    }
+
+
+SMALL, TOO_BIG = _judged("prompt"), _judged("too_big")
+COVERED, NOTHING = _judged("covered"), _judged("none")
+INVENTED = _judged("covered", evidence="It sorts rows by any column.")
+
+
 class _Pipeline:
-    """The pipeline with a fixed match score and tool, and a cache in memory."""
+    """The pipeline with one fixed tool, and a cache in memory."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.score = 0.6
+        self.found = True
         self.resources: ToolResources = _resources()
         self.saved: dict[str, str] = {}
         self.settled: list[tuple[str, Decimal]] = []
 
-        async def find(*_a: Any, **_k: Any) -> ToolMatch:
-            requirement = RequirementScore(text="Sort the rows", score=self.score)
-            return ToolMatch(tool_id=self.resources.facts.tool_id, requirements=[requirement])
+        async def find(*_a: Any, **_k: Any) -> list[uuid.UUID]:
+            return [self.resources.facts.tool_id] if self.found else []
+
+        async def key(_p: Any, _c: Any, run: Any) -> str:
+            return str(run.problem)
 
         async def lookup(_conn: Any, key: str) -> CachedAnswer | None:
             return CachedAnswer(self.saved[key], []) if key in self.saved else None
@@ -65,10 +81,8 @@ class _Pipeline:
         async def gather(*_a: Any, **_k: Any) -> ToolResources:
             return self.resources
 
-        monkeypatch.setattr(prompt_card, "find_best_tool", find)
-        monkeypatch.setattr(
-            prompt_card, "load_thresholds", AsyncMock(return_value=MatchThresholds())
-        )
+        monkeypatch.setattr(prompt_card, "find_tools", find)
+        monkeypatch.setattr(PromptCardPipeline, "_cache_key", key)
         monkeypatch.setattr(prompt_card, "load_facts", facts)
         monkeypatch.setattr(prompt_card, "gather_resources", gather)
         monkeypatch.setattr(prompt_card, "cache_lookup", lookup)
@@ -86,7 +100,7 @@ class _Pipeline:
         pipeline = PromptCardPipeline(
             connect=connect,
             embedder=WordEmbedder(),
-            make_provider=lambda: ScriptedLLM(**replies),
+            make_provider=lambda: ScriptedLLM(**{"reader": [CLEAR], **replies}),
             settings=OneStopSettings(_env_file=None),
         )
         return await pipeline.run("Sort the rows", space_id=uuid.UUID(int=1))
@@ -98,36 +112,65 @@ def pipeline(monkeypatch: pytest.MonkeyPatch) -> _Pipeline:
 
 
 @pytest.mark.parametrize(
-    ("score", "replies", "outcome"),
+    ("replies", "outcome"),
     [
-        (0.9, {}, Outcome.RUN_GUIDE),
-        (0.1, {}, Outcome.NO_MATCH),
-        (0.6, {"judge": [NOTHING]}, Outcome.RUN_GUIDE),
-        (0.6, {"judge": [{**NOTHING, "gap": ""}]}, Outcome.RUN_GUIDE),
-        (0.6, {"judge": [{**SMALL, "gap": " "}]}, Outcome.FAILED),
-        (0.6, {"judge": [TOO_BIG]}, Outcome.NOT_BRIDGEABLE),
-        (0.6, {"judge": [SMALL], "writer": [DRAFT], "checker": [GOOD]}, Outcome.PROMPT_CARD),
+        ({"reader": [UNCLEAR]}, Outcome.UNCLEAR),
+        ({"reader": ["no json"]}, Outcome.FAILED),
+        ({"judge": [NOTHING]}, Outcome.NO_MATCH),
+        ({"judge": [COVERED]}, Outcome.RUN_GUIDE),
+        ({"judge": [TOO_BIG]}, Outcome.NOT_BRIDGEABLE),
+        ({"judge": [INVENTED, TOO_BIG]}, Outcome.NOT_BRIDGEABLE),
+        ({"judge": [_judged("too_big", tool="")]}, Outcome.NO_MATCH),
+        ({"judge": [_judged("too_big", blocker="")] * 2}, Outcome.FAILED),
+        ({"judge": [_judged("prompt", blocker="api_key")] * 2}, Outcome.FAILED),
+        ({"judge": [INVENTED, INVENTED]}, Outcome.FAILED),
+        ({"judge": [_judged("prompt", tool="Magic"), "no json"]}, Outcome.FAILED),
+        ({"judge": [_judged("prompt", need=2), {**SMALL, "gap": ""}]}, Outcome.FAILED),
+        ({"judge": [SMALL], "writer": [DRAFT], "checker": [GOOD]}, Outcome.PROMPT_CARD),
         (
-            0.6,
             {"judge": [SMALL], "writer": [DRAFT, DRAFT], "checker": [BAD, GOOD]},
             Outcome.PROMPT_CARD,
         ),
-        (0.6, {"judge": [SMALL], "writer": [DRAFT] * 2, "checker": [BAD] * 2}, Outcome.FAILED),
-        (0.6, {"judge": [SMALL], "writer": ["no", "{no}"]}, Outcome.FAILED),
-        (0.6, {"judge": [{"bridgeable": True}]}, Outcome.FAILED),
-        (0.6, {"judge": [IntegrationError("ai", "down")]}, Outcome.FAILED),
-        (0.6, {"judge": [ProviderBusyError("ai", "busy", 3600)]}, Outcome.FAILED),
+        ({"judge": [SMALL], "writer": [DRAFT] * 2, "checker": [BAD] * 2}, Outcome.FAILED),
+        ({"judge": [SMALL], "writer": ["no", "{no}"]}, Outcome.FAILED),
+        ({"judge": [IntegrationError("ai", "down")]}, Outcome.FAILED),
+        ({"judge": [ProviderBusyError("ai", "busy", 3600)]}, Outcome.FAILED),
     ],
 )
 async def test_every_path(
-    pipeline: _Pipeline, score: float, replies: dict[str, list[Any]], outcome: Outcome
+    pipeline: _Pipeline, replies: dict[str, list[Any]], outcome: Outcome
 ) -> None:
-    pipeline.score = score
     result = await pipeline.run(**replies)
     assert result.outcome is outcome
     assert (result.card is not None) == (outcome is Outcome.PROMPT_CARD)
-    saved = outcome in (Outcome.PROMPT_CARD, Outcome.NOT_BRIDGEABLE) or "judge" in replies
-    assert bool(pipeline.saved) == (saved and outcome is not Outcome.FAILED)
+    assert bool(pipeline.saved) == (outcome is not Outcome.FAILED)
+
+
+async def test_a_broken_limit_is_never_ready(pipeline: _Pipeline) -> None:
+    reader = [{**CLEAR, "limits": ["Do not change the input file"]}]
+    silent, broken, kept = (
+        {**COVERED, "limits": limits}
+        for limits in ([], [{"limit": 1, "kept": False}], [{"limit": 1, "kept": True}])
+    )
+    for wrong in (silent, broken):
+        assert (await pipeline.run(reader=reader, judge=[wrong] * 2)).outcome is Outcome.FAILED
+    result = await pipeline.run(reader=reader, judge=[wrong, kept])
+    assert result.outcome is Outcome.RUN_GUIDE
+    assert result.limits == ["Do not change the input file"]
+
+
+async def test_no_tool_found_needs_no_judge(pipeline: _Pipeline) -> None:
+    pipeline.found = False
+    result = await pipeline.run()
+    assert result.outcome is Outcome.NO_MATCH
+    assert [n.status for n in result.needs] == ["none"]
+
+
+async def test_the_user_sees_the_proof(pipeline: _Pipeline) -> None:
+    result = await pipeline.run(judge=[_judged("covered", how="Add --sort")])
+    need = result.needs[0]
+    assert (need.text, need.tool_name, need.how) == ("Sort the rows", "CSV Cleaner", "Add --sort")
+    assert need.evidence == "`clean.py` is the whole tool"
 
 
 async def test_saved_card_needs_no_ai(pipeline: _Pipeline) -> None:
@@ -152,23 +195,21 @@ async def test_restricted_documents_are_not_saved(pipeline: _Pipeline) -> None:
 async def test_cap_reached(pipeline: _Pipeline) -> None:
     zero = Decimal("0")
     pipeline.reserve.side_effect = CapExceededError("day_cap", zero, zero, zero)
-    assert (await pipeline.run(judge=[SMALL])).outcome is Outcome.CAP_REACHED
+    assert (await pipeline.run()).outcome is Outcome.CAP_REACHED
     assert pipeline.settled == []
 
 
 async def test_real_cost_is_booked_also_for_an_unreadable_reply(pipeline: _Pipeline) -> None:
-    await pipeline.run(judge=["no json"])
+    await pipeline.run(reader=["no json"])
     assert pipeline.settled == [("error", Decimal("0.001"))]
 
 
 async def test_unknown_stack(pipeline: _Pipeline) -> None:
-    pipeline.score = 0.9
     pipeline.resources = _resources(card=ToolCard(stack="COBOL", how_to_run="Ask the mainframe."))
     written = await pipeline.run(
-        writer=[{"steps": ["Open it.", "Run it."], "you_should_see": "A file."}]
+        judge=[COVERED], writer=[{"steps": ["Open it.", "Run it."], "you_should_see": "A file."}]
     )
     assert "2. Run it." in written.message
     pipeline.saved.clear()
-    fallback = await pipeline.run(writer=["no json"])
+    fallback = await pipeline.run(judge=[COVERED], writer=["no json"])
     assert "Ask the mainframe." in fallback.message
-    assert pipeline.saved == {}
