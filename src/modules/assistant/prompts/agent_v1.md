@@ -16,7 +16,8 @@ are doing now, in plain words.
   Searches the documents. Every section has a number like [3].
 - {"action": "ask_user", "say": "...", "text": "one question"}
   Ends your turn. Only when you cannot go on without the answer.
-  Never ask for a file, a list or other material: the user gives it to the tool or the chat later.
+  Never ask for a file, a list, a web address or other material: the user gives it to the tool or
+  the chat later.
 - {"action": "answer", "say": "...", "text": "...", "basis": "sources"}
   Ends your turn. For questions about tools and documents. "basis" is one of:
   "sources": the text cites the sections it uses, like [3], after each fact.

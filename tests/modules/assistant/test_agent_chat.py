@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.core.errors import IntegrationError, ProviderBusyError
 from src.modules.assistant import structured_call
-from src.modules.assistant.agent import MAX_ACTIONS
+from src.modules.assistant.agent import MAX_ACTIONS, MAX_REVIEWS
 from src.modules.assistant.agent_chat import agent_stream
 from src.modules.assistant.answer import is_answering
 from src.modules.platform.settings import OneStopSettings
@@ -259,8 +259,32 @@ async def test_the_reviewer_sends_a_mistake_back(world: _World) -> None:
     assert next(e["plan"] for e in events if e["type"] == "plan")["doubts"] == []
 
 
+async def test_the_reviewer_checks_its_earlier_remarks_and_all_feedback_is_saved(
+    world: _World,
+) -> None:
+    llm = ScriptedLLM(agent=[WRONG, READ, PLAN, PLAN], reviewer=[MADE_UP, {"problems": []}])
+    events = await world.ask(llm)
+    assert "earlier_remarks" not in llm.asked[3][1]
+    assert "<earlier_remarks>\n- There is no upload.\n</earlier_remarks>" in llm.asked[5][1]
+    assert "The reviewer sent it back: There is no upload." in [e.get("text") for e in events]
+    [message] = await world.saved()
+    assert [(f["turn"], f["by"]) for f in message["details"]["feedback"]] == [
+        (1, "code"),
+        (3, "reviewer"),
+    ]
+
+
 async def test_what_stays_wrong_is_shown_to_the_user(world: _World) -> None:
-    llm = ScriptedLLM(agent=[READ, PLAN, PLAN], reviewer=[MADE_UP, MADE_UP])
+    llm = ScriptedLLM(agent=[READ] + [PLAN] * MAX_REVIEWS, reviewer=[MADE_UP] * MAX_REVIEWS)
+    events = await world.ask(llm)
+    assert llm.roles.count("reviewer") == MAX_REVIEWS
+    assert next(e["plan"] for e in events if e["type"] == "plan")["doubts"] == [
+        "There is no upload."
+    ]
+
+
+async def test_the_last_reviewed_draft_is_used_when_the_turns_run_out(world: _World) -> None:
+    llm = ScriptedLLM(agent=[READ, PLAN] + [WRONG] * (MAX_ACTIONS - 2), reviewer=[MADE_UP])
     events = await world.ask(llm)
     assert next(e["plan"] for e in events if e["type"] == "plan")["doubts"] == [
         "There is no upload."
@@ -274,6 +298,6 @@ async def test_a_remark_about_words_that_are_not_there_is_dropped(world: _World)
 
 
 async def test_a_broken_review_is_told_to_the_user(world: _World) -> None:
-    llm = ScriptedLLM(agent=[HELLO, HELLO], reviewer=["no json", "no json"])
+    llm = ScriptedLLM(agent=[HELLO], reviewer=["no json"])
     events = await world.ask(llm)
     assert "review of this result did not work" in events[-2]["text"]

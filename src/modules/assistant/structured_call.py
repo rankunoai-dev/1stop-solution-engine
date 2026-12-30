@@ -37,7 +37,8 @@ _TEMPERATURE = 0.0
 _MAX_WAIT_SECONDS = 90.0
 _DEFAULT_WAIT_SECONDS = 10.0
 _TAG_RE = re.compile(
-    r"<(?=\s*/?\s*(?:request|earlier|tool|doc|result|rejected|to_check)\b)", re.IGNORECASE
+    r"<(?=\s*/?\s*(?:request|earlier|tool|doc|result|rejected|to_check|earlier_remarks)\b)",
+    re.IGNORECASE,
 )
 
 ReplyT = TypeVar("ReplyT", bound=BaseModel)

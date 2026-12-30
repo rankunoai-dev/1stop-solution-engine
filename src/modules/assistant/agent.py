@@ -21,8 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from src.core.schemas import StrictModel
 from src.integrations.llm.base import Message
 from src.modules.assistant.agent_plan import KnownTool, Plan, PlanView, plan_problems, plan_view
+from src.modules.assistant.agent_state import AgentState, Draft, Phase, Section
 from src.modules.assistant.citations import parse_citation_labels, renumber_citations
-from src.modules.assistant.reviewer import review
+from src.modules.assistant.reviewer import NOT_REVIEWED, review
 from src.modules.assistant.structured_call import (
     BadReplyError,
     Connect,
@@ -32,14 +33,14 @@ from src.modules.assistant.structured_call import (
 )
 from src.modules.assistant.tool_facts import load_facts
 from src.modules.platform.tables import t_tools
-from src.modules.retrieval.hybrid import ChunkMatch, RetrievalParams, hybrid_search
-from src.modules.retrieval.ranking import RankingWeights, ScoredChunk, doc_cap, rank_chunks
+from src.modules.retrieval.hybrid import RetrievalParams, hybrid_search
+from src.modules.retrieval.ranking import RankingWeights, doc_cap, rank_chunks
 from src.modules.retrieval.tool_search import QueryEmbedder, find_tools
 
-__all__ = ["MAX_ACTIONS", "Activity", "Agent", "AgentResult", "AgentStuckError"]
+__all__ = ["MAX_ACTIONS", "MAX_REVIEWS", "Activity", "Agent", "AgentResult", "AgentStuckError"]
 
 MAX_ACTIONS = 10
-_MAX_REVIEWS = 2
+MAX_REVIEWS = 3
 _MAX_TOKENS = 2500
 _SEARCH_SECTIONS = 6
 _MIN_SIMILARITY = 0.35
@@ -48,7 +49,6 @@ _MAX_EARLIER_CHARS = 3000
 
 _LAST_ACTION = "This is your last action. End your turn now with answer, ask_user or plan."
 
-Section = ChunkMatch | ScoredChunk
 Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 
 
@@ -65,6 +65,9 @@ class ActionKind(StrEnum):
     ASK_USER = "ask_user"
     ANSWER = "answer"
     PLAN = "plan"
+
+
+_ENDINGS = {ActionKind.ASK_USER, ActionKind.ANSWER, ActionKind.PLAN}
 
 
 class Action(StrictModel):
@@ -134,10 +137,14 @@ class Agent:
         self._space_id = space_id
         self._scope = scope_tool_id
         self._restricted = can_see_restricted
-        self._tools: dict[str, KnownTool] = {}
-        self._sections: list[Section] = []
-        self._done: set[str] = set()
-        self._seen: list[str] = []
+        self.state: AgentState[Action] | None = None
+        """What is known so far; None before ``run``."""
+
+    @property
+    def _now(self) -> AgentState[Action]:
+        if self.state is None:
+            raise RuntimeError("The agent has not started")
+        return self.state
 
     async def run(
         self, request: str, earlier: list[Message]
@@ -149,51 +156,57 @@ class Agent:
             earlier: The questions and answers before it.
 
         Raises:
-            AgentStuckError: No result after ``MAX_ACTIONS`` actions.
+            AgentStuckError: No draft passed the fixed checks after ``MAX_ACTIONS`` actions.
             CapExceededError: A spend cap or the kill switch stops the agent.
             IntegrationError: The AI provider failed.
         """
         start = await self._start(request, earlier)
-        messages = [
-            Message(role="system", content=load_prompt("agent_v1.md")),
-            Message(role="user", content=start),
-        ]
-        reviews = 0
-        said = "\n".join([*(m.content for m in earlier if m.role == "user"), request])
-        for number in range(1, MAX_ACTIONS + 1):
-            if number == MAX_ACTIONS:
-                _add(messages, _LAST_ACTION)
+        self.state = state = AgentState[Action](
+            start=start,
+            said="\n".join([*(m.content for m in earlier if m.role == "user"), request]),
+            messages=[
+                Message(role="system", content=load_prompt("agent_v1.md")),
+                Message(role="user", content=start),
+            ],
+        )
+        while state.turn < MAX_ACTIONS:
+            state.turn += 1
+            if state.turn == MAX_ACTIONS:
+                state.tell_planner(_LAST_ACTION)
             try:
                 action, reply = await self._llm.ask(
-                    messages, Action, purpose="answer", max_tokens=_MAX_TOKENS
+                    state.messages, Action, purpose="answer", max_tokens=_MAX_TOKENS
                 )
             except BadReplyError as exc:
-                _add(messages, block("rejected", str(exc)))
+                state.send_back("code", [str(exc)])
                 continue
-            messages.append(Message(role="assistant", content=reply))
+            state.messages.append(Message(role="assistant", content=reply))
 
-            if action.action in (ActionKind.ASK_USER, ActionKind.ANSWER, ActionKind.PLAN):
-                problems = self._refuse(action, said)
-                if not problems and action.action is not ActionKind.ASK_USER:
-                    yield Activity("review", "Checking the result against the documents.")
-                    reviews += 1
-                    problems = await review(self._llm, start, self._seen, _to_check(action))
-                    # The user sees what is still wrong after the last review.
-                    if problems and (reviews == _MAX_REVIEWS or number == MAX_ACTIONS):
-                        yield self._finish(action, problems)
-                        return
-                if not problems:
-                    yield self._finish(action, [])
-                    return
-                yield Activity("check", "A check found a mistake in my answer. I am fixing it.")
-                listed = "\n".join(f"- {p}" for p in problems)
-                messages.append(Message(role="user", content=block("rejected", listed)))
+            if action.action not in _ENDINGS:
+                yield Activity(action.action, action.say or "Looking further.")
+                state.show(await self._act(action))
                 continue
+            if problems := self._refuse(action):
+                state.send_back("code", problems)
+                yield Activity("check", "A check found a mistake in my draft. I am fixing it.")
+                continue
+            if action.action is ActionKind.ASK_USER:
+                yield self._finish(Draft(action, []))
+                return
 
-            yield Activity(action.action, action.say or "Looking further.")
-            self._seen.append(await self._act(action))
-            messages.append(Message(role="user", content=self._seen[-1]))
-        raise AgentStuckError
+            state.move(Phase.REVIEWING)
+            yield Activity("review", "The reviewer is checking the draft against the documents.")
+            state.reviews += 1
+            problems = await review(self._llm, state, _to_check(action))
+            state.last_reviewed = Draft(action, problems)
+            # What is still wrong after the last review is shown to the user.
+            if not problems or problems == [NOT_REVIEWED] or state.reviews == MAX_REVIEWS:
+                break
+            state.send_back("reviewer", problems)
+            yield Activity("check", f"The reviewer sent it back: {problems[0]}")
+        if state.last_reviewed is None:
+            raise AgentStuckError
+        yield self._finish(state.last_reviewed)
 
     async def _start(self, request: str, earlier: list[Message]) -> str:
         parts = []
@@ -215,9 +228,9 @@ class Agent:
 
     async def _act(self, action: Action) -> str:
         """Run one action and return what the AI gets to see."""
-        if action.key in self._done:
+        if action.key in self._now.looked_up:
             return block("result", "You already did this. Use the result from before.")
-        self._done.add(action.key)
+        self._now.looked_up.add(action.key)
         if action.action is ActionKind.FIND_TOOLS:
             return await self._find_tools([n for n in action.needs if n])
         if action.action is ActionKind.READ_TOOL:
@@ -258,8 +271,8 @@ class Agent:
             if tool_id is None:
                 return block("result", f"There is no tool called '{name}' that you can use.")
             facts = await load_facts(conn, tool_id, can_see_restricted=self._restricted)
-        tool = self._tools.setdefault(facts.name.lower(), KnownTool(facts))
-        for section in self._sections:
+        tool = self._now.tools.setdefault(facts.name.lower(), KnownTool(facts))
+        for section in self._now.sections:
             if section.tool_id == tool_id:
                 tool.add(section.text)
         kind = (
@@ -325,16 +338,16 @@ class Agent:
         """Return the sections as numbered blocks; a section keeps its number."""
         shown = []
         for section in sections:
-            known = [s.chunk_id for s in self._sections]
+            known = [s.chunk_id for s in self._now.sections]
             if section.chunk_id in known:
                 number = known.index(section.chunk_id) + 1
             elif len(known) < _MAX_LABELS:
-                self._sections.append(section)
-                number = len(self._sections)
+                self._now.sections.append(section)
+                number = len(self._now.sections)
             else:
                 continue
             name = names.get(section.tool_id, "")
-            if (tool := self._tools.get(name.lower())) is not None:
+            if (tool := self._now.tools.get(name.lower())) is not None:
                 tool.add(section.text)
             place = " > ".join([section.path, *section.heading_path])
             shown.append(block("doc", f"[{number}] {name}, {place}\n{section.text}"))
@@ -342,30 +355,32 @@ class Agent:
 
     # -- The end of the turn -------------------------------------------------
 
-    def _refuse(self, action: Action, said: str) -> list[str]:
+    def _refuse(self, action: Action) -> list[str]:
         """Return why the turn cannot end like this; nothing if it can."""
         if action.action is ActionKind.PLAN:
             if action.plan is None:
                 return ["Put the plan in 'plan'."]
-            if not self._done:
+            if not self._now.looked_up:
                 return ["Look for a tool before you make a plan."]
-            return plan_problems(action.plan, said, self._tools)
+            return plan_problems(action.plan, self._now.said, self._now.tools)
         if not action.text:
             return ["Put the words for the user in 'text'."]
         if action.action is ActionKind.ASK_USER:
             return []
-        if action.basis == "not_found" and not self._done:
+        if action.basis == "not_found" and not self._now.looked_up:
             return ["Search before you say that something is not there."]
         if action.basis == "sources" and not self._cited(action.text):
             return ["Cite the sections that you used, like [1], or use another 'basis'."]
         return []
 
     def _cited(self, text: str) -> list[int]:
-        return [n for n in parse_citation_labels(text) if 1 <= n <= len(self._sections)]
+        return [n for n in parse_citation_labels(text) if 1 <= n <= len(self._now.sections)]
 
-    def _finish(self, action: Action, doubts: list[str]) -> AgentResult:
+    def _finish(self, draft: Draft[Action]) -> AgentResult:
+        self._now.move(Phase.DONE)
+        action, doubts = draft.content, draft.problems
         if action.action is ActionKind.PLAN and action.plan is not None:
-            return AgentResult("plan", plan=plan_view(action.plan, self._tools, doubts))
+            return AgentResult("plan", plan=plan_view(action.plan, self._now.tools, doubts))
         if action.action is ActionKind.ASK_USER:
             return AgentResult("ask_user", action.text)
         labels = self._cited(action.text)
@@ -376,16 +391,10 @@ class Agent:
             "answer",
             "\n\n".join([text, *(f"Please check: {doubt}" for doubt in doubts)]),
             abstained=action.basis == "not_found",
-            cited=[self._sections[n - 1] for n in labels],
+            cited=[self._now.sections[n - 1] for n in labels],
         )
 
 
 def _to_check(action: Action) -> str:
     """Return what the reviewer reads: the plan as data, or the answer as text."""
     return action.plan.model_dump_json(indent=1) if action.plan is not None else action.text
-
-
-def _add(messages: list[Message], text: str) -> None:
-    """Add *text* to the last message, so that two user messages never follow each other."""
-    last = messages.pop()
-    messages.append(Message(role=last.role, content=f"{last.content}\n\n{text}"))

@@ -32,6 +32,12 @@ these texts, not the result. You do not write a better result. You only report r
 - Greetings, and what 1Stop does: it finds RankUno tools, answers from their documents and plans jobs.
 - Style, wording, and ideas that would only be nicer.
 
+## Earlier remarks
+
+"earlier_remarks" is what you sent back before. Check first whether each one is fixed, and report
+it again if it is not. Do not come up with new small remarks in a later round. If an earlier
+remark was wrong, do not repeat it.
+
 ## Your reply
 
 One JSON object and nothing else:

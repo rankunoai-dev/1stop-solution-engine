@@ -10,6 +10,7 @@ import logging
 import uuid
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import asdict
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -19,6 +20,7 @@ from src.integrations.embeddings.fastembed_local import get_embedder
 from src.integrations.llm.base import LLMProvider, Usage
 from src.modules.assistant.agent import Activity, Agent, AgentResult, AgentStuckError
 from src.modules.assistant.agent_plan import plan_text
+from src.modules.assistant.agent_state import AgentState
 from src.modules.assistant.answer import (
     _failure_event,
     _get_internal_space_id,
@@ -127,7 +129,7 @@ async def agent_stream(
                     )
                     continue
                 async with connect() as conn:
-                    events = await _save(conn, chat_id, item, done, llm.spent)
+                    events = await _save(conn, chat_id, item, done, llm.spent, agent.state)
                 for event in events:
                     yield event
     except CapExceededError as exc:
@@ -155,6 +157,7 @@ async def _save(
     result: AgentResult,
     done: list[Activity],
     spent: Usage,
+    state: AgentState[Any] | None,
 ) -> list[str]:
     """Save the result with the chat and return the events that show it."""
     chat = str(chat_id)
@@ -170,7 +173,11 @@ async def _save(
         output_tokens=spent.output_tokens,
         cost=spent.cost_usd,
         cited_chunks=result.cited,
-        details={"plan": plan, "activity": [asdict(a) for a in done]},
+        details={
+            "plan": plan,
+            "activity": [asdict(a) for a in done],
+            "feedback": [asdict(f) for f in state.feedback] if state else [],
+        },
     )
     rows = await conn.execute(
         sa.select(t_tools.c.id, t_tools.c.name).where(

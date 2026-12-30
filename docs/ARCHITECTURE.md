@@ -473,7 +473,9 @@ With `CHAT_MODE=agent` (the default) every chat message goes to an agent (`src/m
 - The rules "change nothing else", "ask if something is unclear" and "give the result as a file" are added to every prompt.
 - The agent can only read. It cannot send, change or delete anything.
 
-**The reviewer** (`reviewer.py`) is a second AI call with its own instructions. It reads the same texts as the agent and looks for made-up facts, broken limits, missed needs and tools left out without a good reason. Its remarks go back to the agent. There are at most two reviews per message, and what is still wrong after the last one is shown to the user. Questions to the user are not reviewed.
+**The reviewer** (`reviewer.py`) is a second AI call with its own instructions. It reads the same texts as the agent and looks for made-up facts, broken limits, missed needs and tools left out without a good reason. Questions to the user are not reviewed.
+
+**The state** (`agent_state.py`). One `AgentState` holds everything about a message: the phase, the turn, what was read, the drafts' feedback and the last reviewed draft. The phases are `planning`, `reviewing` and `done`. If the reviewer finds a mistake, the state goes from `reviewing` back to `planning` with the feedback, and the agent writes a new draft. In the next review the reviewer also gets its earlier remarks and checks that they are fixed. This happens until a draft is fine, at most three reviews per message. After that, or when the agent has no turns left, the user gets the last reviewed draft with what is still wrong. All feedback is saved in `messages.details`.
 
 **In the chat.** A `step` event per action shows what the agent is doing, and a `plan` event carries the plan. Both are saved in `messages.details`, so an opened chat shows them again. The answer appears in one piece, because it is checked before it is shown.
 
