@@ -1,6 +1,7 @@
 """Tool-card review workflow: state machine, signed links, document indexing (R1.11).
 
-State machine: ``draft`` → ``in_review`` → ``published``.
+State machine: ``draft`` → ``in_review`` → ``published``; ``reopen_card`` goes back
+from either of the last two to ``draft``.
 
 - ``draft``: card fields can be edited; the LLM drafter writes here.
 - ``in_review``: locked for editing; a signed review link is sent to the author.
@@ -25,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.catalog.schemas import CardFieldEvidence, CardState, ToolCard
+from src.modules.ingestion.sync import enqueue_index_document
 from src.modules.platform.tables import (
     t_document_versions,
     t_documents,
@@ -37,6 +39,7 @@ __all__ = [
     "create_card",
     "get_card",
     "make_review_link",
+    "reopen_card",
     "submit_for_review",
     "update_card",
     "verify_review_link",
@@ -123,6 +126,26 @@ async def submit_for_review(conn: AsyncConnection, tool_id: uuid.UUID) -> None:
     )
 
 
+async def reopen_card(conn: AsyncConnection, tool_id: uuid.UUID) -> bool:
+    """Move a card in review or published back to ``draft`` so it can be edited.
+
+    The last published document stays searchable until the next approval
+    replaces it.
+
+    Returns:
+        ``False`` when there is no card in one of those two states.
+    """
+    result = await conn.execute(
+        sa.update(t_tool_cards)
+        .where(
+            t_tool_cards.c.tool_id == tool_id,
+            t_tool_cards.c.state.in_([CardState.IN_REVIEW, CardState.PUBLISHED]),
+        )
+        .values(state=CardState.DRAFT, updated_at=sa.text("now()"))
+    )
+    return result.rowcount > 0
+
+
 async def approve_card(
     conn: AsyncConnection,
     tool_id: uuid.UUID,
@@ -202,6 +225,7 @@ async def _upsert_card_document(
         .where(t_documents.c.id == doc_id)
         .values(current_version_id=version_id, updated_at=sa.text("now()"))
     )
+    await enqueue_index_document(conn, doc_id, version_id)
 
 
 def _card_to_markdown(card: ToolCard) -> str:

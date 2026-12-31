@@ -162,6 +162,7 @@ class TestRequestLoginCode:
 
         dev_settings = MagicMock()
         dev_settings.environment = Environment.DEVELOPMENT
+        dev_settings.allowed_emails = []
         with patch("src.modules.platform.auth.get_onestop_settings", return_value=dev_settings):
             await request_login_code(conn, "active@example.com")
 
@@ -184,6 +185,7 @@ class TestRequestLoginCode:
 
         prod_settings = MagicMock()
         prod_settings.environment = Environment.PRODUCTION
+        prod_settings.allowed_emails = []
         with patch("src.modules.platform.auth.get_onestop_settings", return_value=prod_settings):
             await request_login_code(conn, "active@example.com")
 
@@ -262,6 +264,7 @@ class TestVerifyLoginCode:
         upd_result = MagicMock()
         upd_result.rowcount = 1
         consumed_result = MagicMock()
+        consumed_result.rowcount = 1
         login_result = MagicMock()
         user_result = MagicMock()
         user_result.mappings.return_value.fetchone.return_value = {
@@ -283,6 +286,25 @@ class TestVerifyLoginCode:
         assert result is VerifyResult.OK
         assert isinstance(user, UserRow)
         assert user.email == "x@x.com"
+        consume_sql = str(conn.execute.call_args_list[2][0][0])
+        assert "consumed_at IS NULL" in consume_sql
+
+    async def test_invalid_when_already_consumed_concurrently(self):
+        conn = AsyncMock(spec=AsyncConnection)
+        sel_result = MagicMock()
+        sel_result.mappings.return_value.fetchone.return_value = {
+            "id": self._code_id,
+            "code_hash": self._code_hash,
+        }
+        upd_result = MagicMock()
+        upd_result.rowcount = 1
+        consumed_result = MagicMock()
+        consumed_result.rowcount = 0
+        conn.execute.side_effect = [sel_result, upd_result, consumed_result]
+
+        result, user = await verify_login_code(conn, "x@x.com", self._code)
+        assert result is VerifyResult.INVALID
+        assert user is None
 
 
 # ---------------------------------------------------------------------------

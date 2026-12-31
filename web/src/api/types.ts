@@ -4,6 +4,7 @@ export interface UserInfo {
   email: string
   role: 'staff' | 'admin'
   display_name: string | null
+  csrf_token?: string
 }
 export interface VerifyCodeResponse {
   csrf_token: string
@@ -16,6 +17,44 @@ export interface ToolRow {
   name: string
   slug: string
   summary: string | null
+  /** False when the chat has nothing to search for this tool; left out for a new tool. */
+  has_documents?: boolean
+}
+
+// Admin — sources and syncs
+export interface SourceStatus {
+  id: string
+  tool_id: string | null
+  tool_name: string | null
+  kind: string
+  locator: Record<string, unknown>
+  status: string
+  status_detail: string | null
+  last_revision: string | null
+  last_synced_at: string | null
+  has_index_document: boolean
+}
+export interface RepoItem {
+  name: string
+  branch: string
+  private: boolean
+}
+export interface DriveItem {
+  id: string
+  name: string
+  kind: 'folder' | 'file'
+  /** The shared folder it is in; empty for a file that is shared on its own. */
+  folder: string
+  readable: boolean
+}
+export interface SyncEnqueuedResponse {
+  enqueued: number
+  job_ids: string[]
+}
+export interface ImportToolsResponse {
+  tools: number
+  syncs_started: number
+  issues: string[]
 }
 
 // Chat — source item inside a SourcesEvent
@@ -25,6 +64,47 @@ export interface SourceItem {
   title: string
   path: string
   doc_date: string | null
+  url?: string | null
+}
+
+// Chat — citation item from SSE citation event or stored conversation
+export interface CitationItem {
+  label: number
+  chunk_id: string
+  tool?: string
+  title?: string
+  path?: string
+  heading_path?: string[]
+  doc_date?: string | null
+  url?: string | null
+}
+
+// Chat — conversation history
+export interface ConversationSummary {
+  id: string
+  channel: string
+  created_at: string | null
+  last_message_at: string | null
+}
+
+export interface ConversationMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string | null
+  abstained: boolean
+  cache_hit: boolean
+  created_at: string | null
+  citations: CitationItem[]
+}
+
+export interface ConversationDetail {
+  id: string
+  channel: string
+  created_at: string | null
+  last_message_at: string | null
+  /** For the last question: answered, being answered now, or it failed. */
+  answer_state?: 'done' | 'in_progress' | 'failed'
+  messages: ConversationMessage[]
 }
 
 // Chat SSE events
@@ -40,6 +120,7 @@ export type SSEEvent =
       path: string
       heading_path: string[]
       doc_date: string | null
+      url?: string | null
       conversation_id: string
     }
   | { type: 'abstain'; reason: string; conversation_id: string }
@@ -82,11 +163,11 @@ export interface SpendRow {
 }
 export interface SpendResponse {
   rows: SpendRow[]
-  guard_status: {
-    day_spent: number
-    month_spent: number
-    day_cap: number
-    month_cap: number
+  guard: {
+    day_spent_usd: number
+    month_spent_usd: number
+    day_cap_usd: number
+    month_cap_usd: number
     kill_switch: boolean
   }
 }
@@ -122,8 +203,8 @@ export interface JobRow {
   status: string
   attempts: number
   max_attempts: number
-  run_after: string
-  created_at: string
+  run_after: string | null
+  created_at: string | null
   error: string | null
 }
 

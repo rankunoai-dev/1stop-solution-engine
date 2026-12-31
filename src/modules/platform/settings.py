@@ -31,6 +31,7 @@ class LLMProvider(StrEnum):
     OLLAMA = "ollama"
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
+    GROQ = "groq"
 
 
 class OneStopSettings(Settings):
@@ -43,6 +44,8 @@ class OneStopSettings(Settings):
     session_secret: SecretStr | None = None
     bootstrap_admin_email: str | None = None
     allowed_emails: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Proxies in front of the app that add to X-Forwarded-For (0 = none).
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
 
     # -- Email -------------------------------------------------------------
     smtp_host: str = "smtp.gmail.com"
@@ -142,6 +145,7 @@ class OneStopSettings(Settings):
         provider_keys = {
             LLMProvider.ANTHROPIC: ("ANTHROPIC_API_KEY", self.anthropic_api_key),
             LLMProvider.GEMINI: ("GEMINI_API_KEY", self.gemini_api_key),
+            LLMProvider.GROQ: ("GROQ_API_KEY", self.groq_api_key),
         }
         if self.llm_provider in provider_keys:
             name, key = provider_keys[self.llm_provider]

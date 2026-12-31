@@ -45,4 +45,16 @@ describe('SourcesPanel', () => {
     render(<SourcesPanel items={ITEMS} open />)
     expect(screen.getByText('2024-01-01')).toBeTruthy()
   })
+
+  it('links the title to the document, only for known hosts', () => {
+    const url = 'https://github.com/acme/bot/blob/main/docs/config.md'
+    const items: SourceItem[] = [
+      { ...ITEMS[0], url },
+      { ...ITEMS[1], url: 'https://evil.test/docs' },
+    ]
+    render(<SourcesPanel items={items} open />)
+    expect(screen.getByRole('link', { name: 'Quick start' })).toHaveAttribute('href', url)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(screen.getByText('Config guide')).toBeInTheDocument()
+  })
 })

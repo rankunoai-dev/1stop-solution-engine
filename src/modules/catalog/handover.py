@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.catalog.schemas import HANDOVER_QUESTIONS
+from src.modules.ingestion.sync import enqueue_index_document
 from src.modules.platform.tables import (
     t_document_versions,
     t_documents,
@@ -135,5 +136,6 @@ async def create_faq_documents(
             .where(t_documents.c.id == doc_id)
             .values(current_version_id=version_id, updated_at=sa.text("now()"))
         )
+        await enqueue_index_document(conn, doc_id, version_id)
         count += 1
     return count

@@ -88,13 +88,22 @@ async def _get_space_and_source(
     if space_id is None:
         return None, None
 
+    # Cards and FAQs get a source of their own.  Under the tool's repo source the
+    # next sync would delete them, because they are not files in the repo.
     source_result = await conn.execute(  # type: ignore[unreachable]
         sa.select(t_sources.c.id)
-        .where(t_sources.c.tool_id == tool_id)
+        .where(t_sources.c.tool_id == tool_id, t_sources.c.kind == "manual")
         .order_by(t_sources.c.created_at.asc())
         .limit(1)
     )
     source_id = source_result.scalar_one_or_none()
+    if source_id is None:
+        created = await conn.execute(
+            sa.insert(t_sources)
+            .values(space_id=space_id, tool_id=tool_id, kind="manual", status="active")
+            .returning(t_sources.c.id)
+        )
+        source_id = created.scalar_one()
     return space_id, source_id
 
 
@@ -106,7 +115,7 @@ async def _get_space_and_source(
 @router_catalog.get("")
 async def list_cards(
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """List every tool alongside its card state (or ``none`` if no card yet)."""
     _ = admin
@@ -141,7 +150,7 @@ async def list_cards(
 async def get_card(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Return the card detail for *tool_id*; 404 if no card exists."""
     _ = admin
@@ -171,12 +180,18 @@ async def update_card(
     tool_id: uuid.UUID,
     body: UpdateCardBody,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Update card fields.  Only allowed while the card is in ``draft`` state."""
     _ = admin
     await _require_tool(conn, tool_id)
     await _ensure_card(conn, tool_id)
+    card_row = await review_ops.get_card(conn, tool_id)
+    if card_row is not None and card_row.state != "draft":
+        raise HTTPException(
+            status_code=422,
+            detail=f"Card is in '{card_row.state}' state; must be 'draft' to update",
+        )
     try:
         card = ToolCard.model_validate(body.card)
         evidence = CardFieldEvidence.model_validate(body.evidence)
@@ -198,11 +213,19 @@ async def update_card(
 async def submit_for_review(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Submit the draft card for review."""
     _ = admin
     await _require_tool(conn, tool_id)
+    card_row = await review_ops.get_card(conn, tool_id)
+    if card_row is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    if card_row.state != "draft":
+        raise HTTPException(
+            status_code=422,
+            detail=f"Card is in '{card_row.state}' state; must be 'draft' to submit",
+        )
     await review_ops.submit_for_review(conn, tool_id)
     return {"ok": "submitted"}
 
@@ -219,7 +242,7 @@ async def submit_for_review(
 async def approve_card(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, str]:
     """Approve the card and publish it (writes the card document for indexing)."""
     tool = await _require_tool(conn, tool_id)
@@ -260,6 +283,30 @@ async def approve_card(
 
 
 # ---------------------------------------------------------------------------
+# POST /cards/{tool_id}/revise — in_review or published → draft
+# ---------------------------------------------------------------------------
+
+
+@router_catalog.post(
+    "/{tool_id}/revise",
+    dependencies=[Depends(verify_csrf)],
+)
+async def revise_card(
+    tool_id: uuid.UUID,
+    admin: UserRow = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
+) -> dict[str, str]:
+    """Reopen a card for editing: send it back from review, or correct it."""
+    _ = admin
+    await _require_tool(conn, tool_id)
+    if not await review_ops.reopen_card(conn, tool_id):
+        raise HTTPException(
+            status_code=422, detail="Card must be 'in_review' or 'published' to revise"
+        )
+    return {"ok": "draft"}
+
+
+# ---------------------------------------------------------------------------
 # GET /cards/{tool_id}/handover — handover Q&A state
 # ---------------------------------------------------------------------------
 
@@ -268,7 +315,7 @@ async def approve_card(
 async def get_handover(
     tool_id: uuid.UUID,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Return the handover questions and any existing answers."""
     _ = admin
@@ -300,16 +347,24 @@ async def save_handover_answer(
     tool_id: uuid.UUID,
     body: HandoverAnswerBody,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Save (or replace) one handover answer.  Returns updated completion state."""
-    _ = admin
+    tool = await _require_tool(conn, tool_id)
+    before = await handover_ops.get_handover_state(conn, tool_id)
     try:
         await handover_ops.save_answer(conn, tool_id, body.question_key, body.answer, admin.id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     answers = await handover_ops.get_handover_state(conn, tool_id)
-    return {
-        "ok": "saved",
-        "complete": handover_ops.is_handover_complete(answers),
-    }
+    complete = handover_ops.is_handover_complete(answers)
+    if complete:
+        space_id, source_id = await _get_space_and_source(conn, tool_id)
+        if space_id is not None and source_id is not None:
+            # All answers when the form is first completed, then only the edited one.
+            changed = {k: v for k, v in answers.items() if v != before.get(k)}
+            to_publish = changed if handover_ops.is_handover_complete(before) else answers
+            await handover_ops.create_faq_documents(
+                conn, tool_id, space_id, source_id, str(tool["slug"]), to_publish
+            )
+    return {"ok": "saved", "complete": complete}

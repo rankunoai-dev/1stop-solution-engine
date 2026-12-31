@@ -15,8 +15,8 @@ import uuid
 from typing import Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.modules.api.deps import get_db_conn, require_admin, verify_csrf
@@ -57,7 +57,7 @@ class ResolveBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    note: str = ""
+    note: str = Field(default="", max_length=1000)
 
 
 def _fmt(row: Any) -> dict[str, Any]:
@@ -79,9 +79,9 @@ def _fmt(row: Any) -> dict[str, Any]:
 @router_admin_quarantine.get("")
 async def list_quarantine(
     unresolved_only: bool = False,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=500),
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> list[dict[str, Any]]:
     """List quarantined files, newest first."""
     _ = admin
@@ -100,7 +100,7 @@ async def resolve_quarantine_item(
     item_id: uuid.UUID,
     body: ResolveBody,
     admin: UserRow = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> dict[str, Any]:
     """Mark a quarantine item as resolved.
 

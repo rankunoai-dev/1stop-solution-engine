@@ -13,6 +13,7 @@ tests/
 scripts/
 *.md
 !README.md
+!src/modules/assistant/prompts/*.md
 .pytest_cache
 .mypy_cache
 .ruff_cache

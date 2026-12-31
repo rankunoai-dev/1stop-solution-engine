@@ -128,9 +128,58 @@ def test_code_block_not_split_mid_block():
     code = "```python\n" + "x = 1\n" * 20 + "```"
     doc = f"# Section\n\nSome intro.\n\n{code}\n\nAfter code.\n"
     chunks = chunk_document(doc, DocType.GUIDE, max_tokens=100, overlap_tokens=0)
-    # The code block fence should not be split across chunks
-    fence_starts = sum(1 for c in chunks if "```python" in c.text)
-    assert fence_starts >= 1
+    # The entire code block (opening and closing fences) must be in one chunk
+    code_chunks = [c for c in chunks if "```python" in c.text]
+    assert len(code_chunks) == 1
+    assert code_chunks[0].text.count("```") == 2
+
+
+def test_hash_comments_inside_code_fence_are_not_headings():
+    """Lines starting with '# ' inside ``` or ~~~ fences must not split sections."""
+    doc = (
+        "# Setup\n\n"
+        "Run these commands:\n\n"
+        "```bash\n"
+        "# Install dependencies\n"
+        "pip install onestop\n"
+        "\n"
+        "# Start server\n"
+        "onestop serve\n"
+        "```\n"
+    )
+    chunks = chunk_document(doc, DocType.GUIDE, max_tokens=400, overlap_tokens=0)
+    assert len(chunks) == 1
+    assert "# Install dependencies" in chunks[0].text
+    assert "# Start server" in chunks[0].text
+    assert chunks[0].heading_path == ("Setup",)
+
+
+def test_tilde_fence_comments_and_blank_lines_stay_intact():
+    """Oversized ~~~ code block with blank lines and # comments stays one intact chunk."""
+    code = "~~~python\n# First comment\n" + ("val = 123\n" * 40) + "\n# Second comment\n~~~"
+    doc = f"# Code\n\nIntro paragraph.\n\n{code}\n\nOutro paragraph.\n"
+    chunks = chunk_document(doc, DocType.GUIDE, max_tokens=50, overlap_tokens=0)
+    fence_chunks = [c for c in chunks if "~~~python" in c.text]
+    assert len(fence_chunks) == 1
+    assert "# First comment" in fence_chunks[0].text
+    assert "# Second comment" in fence_chunks[0].text
+    assert fence_chunks[0].text.count("~~~") == 2
+
+
+def test_adr_ignores_h2_inside_fenced_code_block():
+    """An ADR with '## comment' inside a code block must not create a fake section."""
+    doc = (
+        "# ADR 0009\n\n"
+        "## Decision\n\n"
+        "Use the following config:\n\n"
+        "```bash\n"
+        "## Not an ADR section\n"
+        "echo hello\n"
+        "```\n"
+    )
+    chunks = chunk_document(doc, DocType.ADR, max_tokens=400, overlap_tokens=0)
+    headings = [c.heading_path for c in chunks if c.heading_path]
+    assert headings == [("Decision",)]
 
 
 def test_markdown_readme_type():

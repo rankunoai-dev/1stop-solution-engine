@@ -47,6 +47,13 @@ class TestParseCitationLabels:
         text = "Step one [1], step two [2], and note [3]."
         assert parse_citation_labels(text) == [1, 2, 3]
 
+    def test_ignores_code_years_subscripts_and_links(self) -> None:
+        text = (
+            "In Python `items[0]` and arr[1] during [2026], "
+            "see [1](https://example.com) and ```\nx = data[2]\n``` plus real [3]."
+        )
+        assert parse_citation_labels(text) == [3]
+
 
 # ---------------------------------------------------------------------------
 # strip_unknown_citations
@@ -91,6 +98,12 @@ class TestStripUnknownCitations:
     def test_large_invalid_label(self) -> None:
         assert strip_unknown_citations("[8]", {1}) == ""
 
+    def test_preserves_code_spans_and_links(self) -> None:
+        text = "Use `arr[1]` and [1](https://example.com) plus [99] and [1]."
+        assert strip_unknown_citations(text, {1}) == (
+            "Use `arr[1]` and [1](https://example.com) plus  and [1]."
+        )
+
 
 # ---------------------------------------------------------------------------
 # detect_abstain
@@ -134,3 +147,23 @@ class TestDetectAbstain:
 
     def test_normal_answer_with_citation(self) -> None:
         assert detect_abstain("Use the --help flag [1] to see options.") is False
+
+    def test_ignores_typo_false_positive(self) -> None:
+        assert (
+            detect_abstain("I couldn't find a typo in your config; run `onestop serve` [1].")
+            is False
+        )
+
+    def test_catches_paraphrased_abstentions(self) -> None:
+        assert detect_abstain("Sorry, the provided docs do not mention SSO.") is True
+        assert detect_abstain("That setting is not covered in the docs.") is True
+
+
+def test_marker_without_a_space_counts_at_the_end_of_a_claim() -> None:
+    text = (
+        "Tracks brands[4].\n- Lists pages[2][3]\n- Uses arr[1] and items[5].name and items[6], too"
+    )
+    assert parse_citation_labels(text) == [2, 3, 4]
+    assert strip_unknown_citations("Tracks brands[9]. See arr[8] here", {1}) == (
+        "Tracks brands. See arr[8] here"
+    )

@@ -29,20 +29,20 @@ class TestCostUsd:
             cost_usd("anthropic", "ghost-model", 100, 100)
 
     def test_haiku_input_cost(self):
-        # 1M input tokens at $0.80/MTok = $0.80
+        # 1M input tokens at $1.00/MTok = $1.00
         result = cost_usd("anthropic", "claude-haiku-4-5-20251001", 1_000_000, 0)
-        assert result == Decimal("0.80")
+        assert result == Decimal("1.00")
 
     def test_haiku_output_cost(self):
-        # 1M output tokens at $4.00/MTok = $4.00
+        # 1M output tokens at $5.00/MTok = $5.00
         result = cost_usd("anthropic", "claude-haiku-4-5-20251001", 0, 1_000_000)
-        assert result == Decimal("4.00")
+        assert result == Decimal("5.00")
 
     def test_combined_cost(self):
-        # 500k input @ $0.80/MTok + 200k output @ $4.00/MTok
-        # = 0.40 + 0.80 = $1.20
+        # 500k input @ $1.00/MTok + 200k output @ $5.00/MTok
+        # = 0.50 + 1.00 = $1.50
         result = cost_usd("anthropic", "claude-haiku-4-5-20251001", 500_000, 200_000)
-        assert result == Decimal("0.40") + Decimal("0.80")
+        assert result == Decimal("0.50") + Decimal("1.00")
 
     def test_model_name_is_case_insensitive(self):
         lower = cost_usd("anthropic", "claude-haiku-4-5-20251001", 1000, 1000)

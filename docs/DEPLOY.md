@@ -66,11 +66,15 @@ committed to the repository.
 | `SMTP_USER` | Gmail address used to send login codes | `noreply@rankuno.com` |
 | `SMTP_PASSWORD` | Gmail App Password **(secret)** | 16-character code from Google Account settings |
 | `SMTP_FROM` | From address shown in login-code emails | `noreply@rankuno.com` |
-| `LLM_PROVIDER` | Which LLM backend to use | `ollama` (free, local) or `anthropic` / `gemini` for the pilot |
-| `LLM_MODEL` | Model name for the configured provider | `llama3.2` for Ollama; `claude-haiku-4-5` for Anthropic |
+| `LLM_PROVIDER` | Which LLM backend to use | `ollama` (free, local) or `anthropic` / `gemini` / `groq` for the pilot |
+| `LLM_MODEL` | Model name for the configured provider. Required for paid providers, and it must have a price in `src/integrations/llm/pricing.py` | `llama3.2` for Ollama; `claude-haiku-4-5` for Anthropic |
 | `OLLAMA_BASE_URL` | URL of the Ollama server (only when `LLM_PROVIDER=ollama`) | `http://your-ollama-host:11434` |
 | `ANTHROPIC_API_KEY` | Anthropic API key (only when `LLM_PROVIDER=anthropic`) **(secret)** | From console.anthropic.com |
 | `GEMINI_API_KEY` | Google Gemini API key (only when `LLM_PROVIDER=gemini`) **(secret)** | From aistudio.google.com |
+| `GDRIVE_SERVICE_ACCOUNT_JSON_B64` | Google service account key, base64-encoded **(secret)** | Optional. Share the tool list and the document folders with the service account. |
+| `GDRIVE_REGISTRY_FOLDER_ID` | Drive folder that holds the tool list | Optional, from the folder address |
+| `GDRIVE_REGISTRY_FILE_NAME` | Name of the Excel file or Google Sheet | Optional |
+| `GROQ_API_KEY` | Groq API key (only when `LLM_PROVIDER=groq`) **(secret)** | From console.groq.com |
 | `SPEND_CAP_DAY_USD` | Daily LLM spend limit in USD | `1.00` |
 | `SPEND_CAP_MONTH_USD` | Monthly LLM spend limit in USD | `10.00` |
 | `APP_URL` | The Railway-assigned public URL (used for CORS) | `https://onestop-production.up.railway.app` |
@@ -82,8 +86,13 @@ committed to the repository.
 > ```
 > Run this locally and paste the output. Never reuse the development value.
 
-> **ALLOWED_EMAILS note:** Leave blank to allow any email. Set it to a comma-separated list of
-> staff emails to restrict access. The bootstrap admin is automatically allowed regardless.
+> **ALLOWED_EMAILS note:** Addresses listed here get a staff account the first time they ask for
+> a login code. Everyone else needs an account added by an admin on the Users page. Left blank,
+> only the bootstrap admin and users added by an admin can log in.
+
+> **TRUSTED_PROXY_HOPS note:** Number of proxies between the internet and the app that add to
+> `X-Forwarded-For`. Set it to `1` behind a single proxy such as Railway's edge, otherwise all
+> visitors share one login limit. Leave it at `0` when the app is reached directly.
 
 ---
 
@@ -104,7 +113,7 @@ Once the deploy is green in Railway's dashboard:
 3. **Test chat** — after logging in, send a test message in the Chat page.
    - If `LLM_PROVIDER=ollama` and no Ollama server is reachable, the response will be an error.
      That is expected until the Ollama server is configured (R1 adds hosted-provider support).
-   - If `LLM_PROVIDER=anthropic` or `gemini` and the API key is set, you should receive a real
+   - If `LLM_PROVIDER=anthropic`, `gemini` or `groq` and the API key is set, you should receive a real
      LLM response.
 
 4. **Admin panel** — navigate to `/admin`. You should see the Users, Spend, and Jobs tabs.

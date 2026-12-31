@@ -34,6 +34,7 @@ from src.modules.ingestion.doc_types import (
         ("SKILL.md", DocType.AGENT_FILE),
         ("CLAUDE.md", DocType.AGENT_FILE),
         ("AGENT.md", DocType.AGENT_FILE),
+        ("AGENTS.md", DocType.AGENT_FILE),
         # Agent files — inside .claude/
         (".claude/skills/tutor/SKILL.md", DocType.AGENT_FILE),
         (".claude/settings.json", DocType.AGENT_FILE),
@@ -55,6 +56,10 @@ from src.modules.ingestion.doc_types import (
         ("status_note.md", DocType.STATUS_NOTE),
         ("status-note.md", DocType.STATUS_NOTE),
         ("docs/status-update.md", DocType.STATUS_NOTE),
+        ("FIXES_REPORT.md", DocType.STATUS_NOTE),
+        ("PHASE_1_SUMMARY.md", DocType.STATUS_NOTE),
+        ("IMPLEMENTATION_PLAN.md", DocType.STATUS_NOTE),
+        ("docs/MIGRATION_STATUS.md", DocType.STATUS_NOTE),
         # FAQs
         ("FAQ.md", DocType.FAQ),
         ("faqs.md", DocType.FAQ),
@@ -77,16 +82,9 @@ def test_classify(path: str, expected: DocType) -> None:
 
 
 def test_classify_nested_readme_not_adr():
-    """A README.md inside an adr/ directory is still a README."""
-    # README takes priority over directory-based ADR detection because README
-    # is checked after ADR in our rules, but the filename check for README
-    # occurs after ADR.  What matters: the project standard is that a README
-    # inside an adr/ folder is a README, not an ADR.
-    # Our classify() checks agent_file → api_spec → adr (by dir) → adr (by name)
-    # → … → readme. So README.md in docs/adr/ is correctly classified as ADR
-    # since the directory match fires first.  This test documents that behaviour.
+    """Directory-based ADR rule takes precedence over README filename."""
     result = classify("docs/adr/README.md")
-    assert result == DocType.ADR  # dir rule wins over filename for non-README names
+    assert result == DocType.ADR
 
 
 def test_classify_uppercase_extensions():

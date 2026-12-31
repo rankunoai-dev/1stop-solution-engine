@@ -172,3 +172,10 @@ input, textarea, select {
   flex-direction: column;
   min-height: 0;
 }
+
+/* Exactly as tall as the window, so only an inner area scrolls (chat page). */
+.page-shell--fixed {
+  flex: none;
+  height: 100vh;
+  height: 100dvh;
+}

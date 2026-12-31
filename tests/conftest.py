@@ -20,10 +20,13 @@ tests.  They are excluded from CI (``-m "not integration"`` in the CI job).
 
 from __future__ import annotations
 
+import asyncio
 import os
+import sys
 from collections.abc import AsyncGenerator, Iterator
 
 import pytest
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from src.core.config import Environment, Settings, reset_settings_cache
@@ -34,11 +37,16 @@ from src.core.schemas import RiskClass, ToolMetadata
 from src.modules.platform.db import reset_engine
 from src.modules.platform.settings import reset_onestop_settings
 
+# psycopg's async mode does not work with the default event loop on Windows.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 # ---------------------------------------------------------------------------
 # Default TEST_DATABASE_URL for the local Docker Compose database.
 # Override by setting the environment variable before running pytest.
 # ---------------------------------------------------------------------------
 _DEFAULT_TEST_DB_URL = "postgresql+psycopg://onestop:onestop_dev@localhost:5432/onestop_test"
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 @pytest.fixture(autouse=True)
@@ -134,8 +142,20 @@ def test_db_url() -> str:
 
     Skips the test session if ``TEST_DATABASE_URL`` is not set and the default
     local URL is not reachable (the check happens lazily when first used).
+
+    The schema is dropped at the end of the session, so a URL that is not on this
+    machine is refused unless ``ALLOW_NON_LOCAL_TEST_DB=1`` is set on purpose.
     """
-    return os.environ.get("TEST_DATABASE_URL", _DEFAULT_TEST_DB_URL)
+    url = os.environ.get("TEST_DATABASE_URL", _DEFAULT_TEST_DB_URL)
+    host = make_url(url).host
+    if host not in _LOCAL_HOSTS and os.environ.get("ALLOW_NON_LOCAL_TEST_DB") != "1":
+        pytest.exit(
+            f"Refusing to run tests against host {host!r}: they drop the onestop schema. "
+            "Point TEST_DATABASE_URL at a local database, or set "
+            "ALLOW_NON_LOCAL_TEST_DB=1 if you are sure it is a throwaway database.",
+            returncode=3,
+        )
+    return url
 
 
 @pytest.fixture(scope="session")
@@ -172,7 +192,6 @@ def test_engine(test_db_url: str, apply_migrations: None) -> Iterator[AsyncEngin
     engine = create_async_engine(async_url, echo=False)
     yield engine
     # Disposal in a sync fixture teardown: run a new event loop if none is active.
-    import asyncio  # noqa: PLC0415
 
     try:
         loop = asyncio.get_event_loop()

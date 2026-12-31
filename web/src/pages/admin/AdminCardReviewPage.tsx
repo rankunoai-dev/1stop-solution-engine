@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { NavBar } from '../../components/NavBar'
-import { api } from '../../api/client'
-import type { CardDetail, HandoverState } from '../../api/types'
+import { api, ApiError } from '../../api/client'
+import type { CardDetail } from '../../api/types'
+
+const LIST_FIELDS = ['entry_points', 'capabilities', 'guardrails', 'limitations'] as const
 
 const CARD_FIELDS = [
   { key: 'problem', label: 'Problem' },
@@ -10,6 +12,10 @@ const CARD_FIELDS = [
   { key: 'outputs', label: 'Outputs' },
   { key: 'how_to_run', label: 'How to Run' },
   { key: 'stack', label: 'Stack' },
+  { key: 'entry_points', label: 'Entry points (one per line)' },
+  { key: 'capabilities', label: 'Capabilities (one per line)' },
+  { key: 'guardrails', label: 'Guardrails (one per line)' },
+  { key: 'limitations', label: 'Limitations (one per line)' },
 ] as const
 
 export function AdminCardReviewPage() {
@@ -31,12 +37,13 @@ export function AdminCardReviewPage() {
         setCard(d)
         const initial: Record<string, string> = {}
         for (const { key } of CARD_FIELDS) {
-          initial[key] = String((d.card as Record<string, unknown>)[key] ?? '')
+          const value = (d.card as Record<string, unknown>)[key]
+          initial[key] = Array.isArray(value) ? value.join('\n') : String(value ?? '')
         }
         setFields(initial)
       })
       .catch((e: unknown) => {
-        if (e instanceof Error && e.message === 'Not Found') {
+        if (e instanceof ApiError && e.status === 404 && e.message !== 'Tool not found') {
           // No card yet — start empty
           setCard({ tool_id: toolId, state: 'draft', card: {}, evidence: {}, drafted_model: null, version: 0 })
         } else {
@@ -46,23 +53,24 @@ export function AdminCardReviewPage() {
       .finally(() => setLoading(false))
   }, [toolId])
 
+  async function saveForm(id: string) {
+    const cardPayload: Record<string, unknown> = {}
+    for (const { key } of CARD_FIELDS) cardPayload[key] = fields[key] ?? ''
+    for (const key of LIST_FIELDS) {
+      cardPayload[key] = (fields[key] ?? '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '')
+    }
+    await api.updateCard(id, cardPayload, card?.evidence ?? {})
+  }
+
   async function handleSave() {
     if (toolId === undefined) return
     setSaving(true)
     setMsg(null)
     try {
-      const cardPayload: Record<string, unknown> = {
-        problem: fields.problem ?? '',
-        inputs: fields.inputs ?? '',
-        outputs: fields.outputs ?? '',
-        how_to_run: fields.how_to_run ?? '',
-        stack: fields.stack ?? '',
-        entry_points: (card?.card as Record<string, unknown>)?.entry_points ?? [],
-        capabilities: (card?.card as Record<string, unknown>)?.capabilities ?? [],
-        guardrails: (card?.card as Record<string, unknown>)?.guardrails ?? [],
-        limitations: (card?.card as Record<string, unknown>)?.limitations ?? [],
-      }
-      await api.updateCard(toolId, cardPayload, card?.evidence ?? {})
+      await saveForm(toolId)
       setMsg('Saved.')
     } catch (e: unknown) {
       setMsg(e instanceof Error ? e.message : 'Save failed')
@@ -76,6 +84,8 @@ export function AdminCardReviewPage() {
     setSaving(true)
     setMsg(null)
     try {
+      // The server submits what is stored, so save what is on screen first.
+      await saveForm(toolId)
       await api.submitCard(toolId)
       setCard((prev) => prev ? { ...prev, state: 'in_review' } : prev)
       setMsg('Submitted for review.')
@@ -96,6 +106,21 @@ export function AdminCardReviewPage() {
       setMsg('Card published.')
     } catch (e: unknown) {
       setMsg(e instanceof Error ? e.message : 'Approve failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleRevise() {
+    if (toolId === undefined) return
+    setSaving(true)
+    setMsg(null)
+    try {
+      await api.reviseCard(toolId)
+      setCard((prev) => prev ? { ...prev, state: 'draft' } : prev)
+      setMsg('Card is a draft again.')
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Could not reopen the card')
     } finally {
       setSaving(false)
     }
@@ -177,6 +202,16 @@ export function AdminCardReviewPage() {
                   disabled={saving}
                 >
                   {saving ? 'Approving…' : 'Approve & publish'}
+                </button>
+              )}
+              {!isDraft && (
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() => { void handleRevise() }}
+                  disabled={saving}
+                >
+                  Edit again
                 </button>
               )}
               <Link

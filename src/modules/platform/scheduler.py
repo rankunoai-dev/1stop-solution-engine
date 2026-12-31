@@ -15,6 +15,8 @@ in ``worker.py`` calls ``tick`` during each poll cycle.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -42,13 +44,18 @@ async def tick(conn: AsyncConnection) -> int:
         )
         .where(t_schedules.c.enabled.is_(True))
         .where(t_schedules.c.next_run_at <= sa.text("now()"))
+        .with_for_update(skip_locked=True)
     )
     rows = result.fetchall()
+    now = datetime.now(UTC)
 
     for row in rows:
         ikey = f"{row.name}:{row.next_run_at.isoformat()}"
         await enqueue(conn, row.name, {}, idempotency_key=ikey)
         new_next = row.next_run_at + row.interval
+        if row.interval > timedelta(0):
+            while new_next <= now:
+                new_next += row.interval
         await conn.execute(
             sa.update(t_schedules)
             .where(t_schedules.c.name == row.name)

@@ -34,7 +34,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -52,6 +52,9 @@ __all__ = [
     "enqueue",
     "fail",
     "register",
+    "registered_kinds",
+    "release",
+    "renew_lock",
 ]
 
 _BACKOFF_BASE_S: int = 60
@@ -83,6 +86,11 @@ def register(kind: str, handler: AsyncHandlerFn) -> None:
     _HANDLERS[kind] = handler
 
 
+def registered_kinds() -> list[str]:
+    """Return the job kinds that have a handler, sorted."""
+    return sorted(_HANDLERS)
+
+
 def clear_handlers() -> None:
     """Remove all registered handlers. For test isolation only."""
     _HANDLERS.clear()
@@ -94,12 +102,24 @@ def clear_handlers() -> None:
 
 _CLAIM_SQL = sa.text(
     """
-    WITH claimed AS (
+    WITH expired AS (
+        -- A worker that stopped during the last attempt leaves the job "running".
+        -- No attempt remains to claim it again, so close it here.
+        UPDATE onestop.jobs
+        SET status      = 'dead',
+            last_error  = COALESCE(last_error, 'Worker stopped during the last attempt.'),
+            finished_at = now()
+        WHERE status = 'running'
+          AND attempts >= max_attempts
+          AND locked_at + (:lock_s * INTERVAL '1 second') < now()
+    ),
+    claimed AS (
         SELECT id
         FROM onestop.jobs
         WHERE (
             (status IN ('queued', 'failed') AND run_after <= now())
             OR (status = 'running'
+                AND attempts < max_attempts
                 AND locked_at + (:lock_s * INTERVAL '1 second') < now())
         )
         AND kind = ANY(:kinds)
@@ -146,7 +166,7 @@ async def enqueue(
         kind=kind,
         payload=effective_payload,
         idempotency_key=idempotency_key,
-        run_after=run_after if run_after is not None else datetime.now(UTC),
+        run_after=run_after if run_after is not None else sa.text("now()"),
     )
     if idempotency_key is not None:
         # On conflict, keep the existing row unchanged and return its id.
@@ -163,7 +183,7 @@ async def claim(
     worker_id: str,
     kinds: list[str],
     *,
-    lock_expiry_s: int = 30,
+    lock_expiry_s: int = 900,
 ) -> ClaimedJob | None:
     """Atomically claim one pending job for *worker_id*.
 
@@ -204,7 +224,42 @@ async def complete(conn: AsyncConnection, job_id: uuid.UUID) -> None:
     await conn.execute(
         sa.update(t_jobs)
         .where(t_jobs.c.id == job_id)
-        .values(status="succeeded", finished_at=sa.text("now()"))
+        .values(
+            status="succeeded",
+            finished_at=sa.text("now()"),
+            # A login code must not stay readable once its email has gone out.
+            payload=t_jobs.c.payload.op("-")("code"),
+        )
+    )
+
+
+async def renew_lock(conn: AsyncConnection, job_id: uuid.UUID, worker_id: str) -> None:
+    """Restart the lock timer of a job that *worker_id* is still running."""
+    await conn.execute(
+        sa.update(t_jobs)
+        .where(
+            t_jobs.c.id == job_id,
+            t_jobs.c.status == "running",
+            t_jobs.c.locked_by == worker_id,
+        )
+        .values(locked_at=sa.text("now()"))
+    )
+
+
+async def release(conn: AsyncConnection, job_id: uuid.UUID) -> None:
+    """Put a job that was interrupted by a shutdown back in the queue.
+
+    The interrupted attempt does not count.
+    """
+    await conn.execute(
+        sa.update(t_jobs)
+        .where(t_jobs.c.id == job_id, t_jobs.c.status == "running")
+        .values(
+            status="queued",
+            attempts=sa.func.greatest(t_jobs.c.attempts - 1, 0),
+            locked_by=None,
+            locked_at=None,
+        )
     )
 
 

@@ -126,9 +126,9 @@ class TestDraftCardToolExecute:
         # reserve once, record once (success)
         guard.reserve.assert_awaited_once()
         guard.record.assert_awaited_once()
-        # second arg to record should not have status=failed
+        # second arg to record should not have status=error
         call_kwargs = guard.record.call_args.kwargs
-        assert call_kwargs.get("status") != "failed"
+        assert call_kwargs.get("status") != "error"
 
     @pytest.mark.asyncio
     async def test_invalid_json_both_attempts_raises_and_records_failure(
@@ -144,7 +144,7 @@ class TestDraftCardToolExecute:
 
         guard.record.assert_awaited_once()
         call_kwargs = guard.record.call_args.kwargs
-        assert call_kwargs.get("status") == "failed"
+        assert call_kwargs.get("status") == "error"
 
     @pytest.mark.asyncio
     async def test_extra_card_field_raises_validation_error_on_first_attempt(

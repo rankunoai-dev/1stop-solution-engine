@@ -14,6 +14,8 @@ class TestFromText:
         assert cfg.exclude == []
         assert cfg.authoritative == []
         assert cfg.restricted == []
+        assert cfg.routes == {}
+        assert cfg.stable is None
 
     def test_full_config_parses_correctly(self):
         yaml_text = """
@@ -27,6 +29,10 @@ authoritative:
   - "docs/adr/*.md"
 restricted:
   - "docs/internal/**"
+routes:
+  audit: "/tools/audit"
+  export: "/tools/export"
+stable: true
 """
         cfg = OneStopYaml.from_text(yaml_text)
         assert "**/*.md" in cfg.include
@@ -34,6 +40,14 @@ restricted:
         assert ".git/**" in cfg.exclude
         assert "docs/adr/*.md" in cfg.authoritative
         assert "docs/internal/**" in cfg.restricted
+        assert cfg.routes == {"audit": "/tools/audit", "export": "/tools/export"}
+        assert cfg.stable is True
+
+    def test_invalid_routes_or_stable_raises_parse_error(self):
+        with pytest.raises(ParseError, match="validation failed"):
+            OneStopYaml.from_text("routes:\n  - not-a-mapping\n")
+        with pytest.raises(ParseError, match="validation failed"):
+            OneStopYaml.from_text("stable: not-a-bool\n")
 
     def test_unknown_key_raises_parse_error(self):
         with pytest.raises(ParseError, match="validation failed"):
@@ -131,3 +145,28 @@ class TestGlobEdgeCases:
         assert not cfg.should_index("CHANGELOG.md")
         # A nested CHANGELOG is not excluded by a non-** pattern
         assert cfg.should_index("docs/CHANGELOG.md")
+
+
+@pytest.mark.parametrize(
+    ("path", "indexed"),
+    [
+        ("Plans/REPORT.PDF", True),
+        ("a.docx", True),
+        ("deck.pptx", True),
+        ("tools.xlsx", True),
+        ("docs/notes.txt", True),
+        ("requirements.txt", False),
+        ("old.doc", False),
+    ],
+)
+def test_default_file_types(path: str, indexed: bool) -> None:
+    assert OneStopYaml().should_index(path) is indexed
+
+
+def test_index_document_needs_no_include_pattern() -> None:
+    cfg = OneStopYaml(include=["docs/**"], exclude=[])
+    assert cfg.should_index("1stop.md")
+    assert cfg.should_index("1Stop.docx")
+    assert not cfg.should_index("sub/1stop.md")
+    assert not cfg.should_index("1stop.yaml")
+    assert not OneStopYaml(exclude=["1stop.md"]).should_index("1stop.md")

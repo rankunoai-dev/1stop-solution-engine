@@ -129,6 +129,9 @@ class TestHybridSQLAccessFilters:
     def test_vec_has_tool_id_filter(self) -> None:
         assert ":tool_id" in self._cte_body("vec")
 
+    def test_vec_has_min_cosine_similarity_filter(self) -> None:
+        assert ":min_cosine_sim" in self._cte_body("vec")
+
     def test_kw_has_space_id_filter(self) -> None:
         assert "c.space_id = p.space_id" in self._cte_body("kw")
 
@@ -146,6 +149,12 @@ class TestHybridSQLAccessFilters:
 
     def test_name_has_tool_id_filter(self) -> None:
         assert ":tool_id" in self._cte_body("name")
+
+    @pytest.mark.parametrize("cte", ["vec", "kw", "name"])
+    def test_cte_excludes_deleted_documents(self, cte: str) -> None:
+        body = self._cte_body(cte)
+        assert "JOIN onestop.documents d" in body
+        assert "NOT d.is_deleted" in body
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +303,7 @@ class TestHybridSearchMocked:
         assert bind["can_see_restricted"] is True
         assert bind["tool_id"] == str(tid)
         assert bind["include_catalog"] is False
+        assert bind["min_cosine_sim"] == 0.0
 
     async def test_tool_id_none_passes_none(self) -> None:
         mock_result = MagicMock()

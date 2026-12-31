@@ -7,6 +7,8 @@ Provides:
 - ``require_admin``: calls ``current_user`` and raises 403 if not an admin.
 - ``verify_csrf``: validates the ``X-CSRF-Token`` header; raises 403 on
   failure.  Depends on ``current_user`` so the session is always checked first.
+- ``streaming_user``: session and CSRF check for streaming endpoints; gives its
+  database connection back before the response starts.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ __all__ = [
     "current_user",
     "get_db_conn",
     "require_admin",
+    "streaming_user",
     "verify_csrf",
 ]
 
@@ -33,6 +36,10 @@ async def get_db_conn() -> AsyncGenerator[AsyncConnection, None]:
 
     The connection is wrapped in a transaction that commits on normal exit and
     rolls back on exception.
+
+    Always use it as ``Depends(get_db_conn, scope="function")``.  Without the
+    scope, FastAPI commits only after the response was sent, so the client's next
+    request can miss the change: a user who just logged in gets 401.
     """
     async with transaction() as conn:
         yield conn
@@ -40,7 +47,7 @@ async def get_db_conn() -> AsyncGenerator[AsyncConnection, None]:
 
 async def current_user(
     request: Request,
-    conn: AsyncConnection = Depends(get_db_conn),
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
 ) -> UserRow:
     """Resolve the session token to the authenticated ``UserRow``.
 
@@ -99,3 +106,21 @@ async def verify_csrf(
         raise HTTPException(status_code=500, detail="Session secret not configured")
     if not check_csrf_token(csrf_header, token, s.session_secret.get_secret_value()):
         raise HTTPException(status_code=403, detail="Invalid CSRF token")
+
+
+async def streaming_user(
+    request: Request,
+    conn: AsyncConnection = Depends(get_db_conn, scope="function"),
+) -> UserRow:
+    """Authenticate and check CSRF for an endpoint that streams its response.
+
+    ``current_user`` keeps its connection until the response has been sent.  For
+    a long stream that would pin a second pooled connection per request, so this
+    variant ends the connection's scope before the first byte is streamed.
+
+    Raises:
+        HTTPException: 401 or 403, as for ``current_user`` and ``verify_csrf``.
+    """
+    user = await current_user(request, conn)
+    await verify_csrf(request, user)
+    return user

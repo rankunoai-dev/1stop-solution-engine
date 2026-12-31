@@ -102,6 +102,7 @@ class TestMigration0001:
         names = [r[0] for r in result.fetchall()]
         assert "housekeeping" in names
         assert "weekly_sync" in names
+        assert "feedback_digest" not in names  # ended by migration 0006
 
     async def test_llm_calls_day_is_generated(self, db_conn: AsyncConnection):
         """Insert a row and verify the generated ``day`` column is populated."""
@@ -160,13 +161,16 @@ async def test_upgrade_downgrade_upgrade(test_db_url: str):
         conn.commit()
     engine.dispose()
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0001")
 
     # Verify a key table exists after upgrade.
     engine2 = create_engine(test_db_url, poolclass=pool.NullPool)
     with engine2.connect() as conn:
         result = conn.execute(
-            text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'onestop'")
+            text(
+                "SELECT COUNT(*) FROM information_schema.tables"
+                " WHERE table_schema = 'onestop' AND table_name <> 'alembic_version'"
+            )
         )
         count = result.scalar()
     engine2.dispose()
@@ -177,7 +181,10 @@ async def test_upgrade_downgrade_upgrade(test_db_url: str):
     engine3 = create_engine(test_db_url, poolclass=pool.NullPool)
     with engine3.connect() as conn:
         result = conn.execute(
-            text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'onestop'")
+            text(
+                "SELECT COUNT(*) FROM information_schema.tables"
+                " WHERE table_schema = 'onestop' AND table_name <> 'alembic_version'"
+            )
         )
         count_after = result.scalar()
     engine3.dispose()

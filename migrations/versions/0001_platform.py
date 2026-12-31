@@ -325,7 +325,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop all platform tables, then the schema and extensions."""
+    """Drop all platform tables."""
     # Tables in reverse dependency order.
     for table in (
         "settings_kv",
@@ -342,7 +342,8 @@ def downgrade() -> None:
     ):
         op.execute(f"DROP TABLE IF EXISTS onestop.{table} CASCADE")
 
-    op.execute("DROP SCHEMA IF EXISTS onestop CASCADE")
+    # Keep the schema: Alembic's own version table is in it, and Alembic still
+    # has to update that table after this function returns.
 
     # Leave extensions in place: they may be used by other projects on the
     # same Postgres instance.  To remove: drop them manually after downgrade.

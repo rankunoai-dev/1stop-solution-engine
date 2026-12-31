@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from 'react'
-import { streamChat } from '../api/sse'
+import { streamChat, type StreamChatOptions } from '../api/sse'
 import type { SSEEvent } from '../api/types'
 
 type SSEStatus = 'idle' | 'connecting' | 'streaming' | 'done' | 'error'
@@ -7,7 +7,7 @@ type SSEStatus = 'idle' | 'connecting' | 'streaming' | 'done' | 'error'
 interface SSEHookResult {
   events: SSEEvent[]
   status: SSEStatus
-  send: (message: string, options?: { model?: string; max_tokens?: number }) => void
+  send: (message: string, options?: StreamChatOptions) => void
   reset: () => void
 }
 
@@ -23,7 +23,7 @@ export function useSSE(): SSEHookResult {
   }, [])
 
   const send = useCallback(
-    (message: string, options?: { model?: string; max_tokens?: number }) => {
+    (message: string, options?: StreamChatOptions) => {
       abortRef.current = false
       setEvents([])
       setStatus('connecting')

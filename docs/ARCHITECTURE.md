@@ -1,5 +1,13 @@
 # RankUno 1Stop — Architecture Blueprint (SDLC Step 2)
 
+> **Changed on 29 December 2026.** Where this document says something else, these points apply:
+> - Answers can no longer be rated. The `feedback` table stays, but nothing writes to it.
+> - `documents.source_hash` holds the version of a file at GitHub (blob SHA) or in Drive (md5, or the last change for Google files). A sync downloads only files whose version is new.
+> - Word, PowerPoint, Excel, PDF and text files are read too, and Drive folders and files are sources like repositories.
+> - Every chunk starts with a header line: tool, document, type and heading.
+> - With a tool chosen, its index document (`1stop.md`, else the README) goes to the AI with the chunks found.
+> - The question is saved before the AI starts. Opened chats are kept in the browser until logout.
+
 | | |
 | :-- | :-- |
 | **Document ID** | `RKN-1STOP-ARCH-V1` |

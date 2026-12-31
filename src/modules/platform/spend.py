@@ -38,8 +38,9 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from src.modules.platform.settings import OneStopSettings
@@ -49,15 +50,23 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.core.errors import BudgetExceededError
+from src.modules.platform.jobs import enqueue
 from src.modules.platform.tables import t_llm_calls, t_settings_kv
 
-__all__ = ["CapExceededError", "PersistedSpendGuard", "SpendStatus"]
+__all__ = ["SPEND_CAPS_KEY", "CapExceededError", "PersistedSpendGuard", "SpendStatus"]
 
 # Fixed advisory lock key for the spend guard.  Any concurrent transaction that
 # calls reserve() will block here until the first commits or rolls back.
 _LOCK_KEY = 424_242
 
 _KILL_SWITCH_KEY = "llm.kill_switch"
+
+SPEND_CAPS_KEY = "spend_caps"
+"""``settings_kv`` key an admin's caps are saved under; they replace the env caps."""
+
+# Share of a cap at which admins get an email, once per day or month.  The last
+# step is just under the cap, because a blocked call rolls back its own job row.
+_ALERT_PERCENTS = (95, 80, 50)
 
 _DAY_TOTAL = sa.text(
     "SELECT COALESCE(SUM(cost_usd), 0)::numeric FROM onestop.llm_calls WHERE day = CURRENT_DATE"
@@ -147,13 +156,32 @@ class PersistedSpendGuard:
                 Decimal("0"),
             )
 
+        day_cap, month_cap = await self._caps(conn)
         day_total = await _get_day_total(conn)
-        if day_total + cost > self._day_cap:
-            raise CapExceededError("day_cap", cost, day_total, self._day_cap)
+        if day_total + cost > day_cap:
+            raise CapExceededError("day_cap", cost, day_total, day_cap)
 
         month_total = await _get_month_total(conn)
-        if month_total + cost > self._month_cap:
-            raise CapExceededError("month_cap", cost, month_total, self._month_cap)
+        if month_total + cost > month_cap:
+            raise CapExceededError("month_cap", cost, month_total, month_cap)
+
+        if cost > 0:
+            now = datetime.now(UTC)
+            await _alert_if_needed(conn, "day", f"{now:%Y-%m-%d}", day_total + cost, day_cap)
+            await _alert_if_needed(conn, "month", f"{now:%Y-%m}", month_total + cost, month_cap)
+
+    async def _caps(self, conn: AsyncConnection) -> tuple[Decimal, Decimal]:
+        """Return the caps an admin saved, or the configured ones."""
+        result = await conn.execute(
+            sa.select(t_settings_kv.c.value).where(t_settings_kv.c.key == SPEND_CAPS_KEY)
+        )
+        saved: Any = result.scalar_one_or_none()
+        if not isinstance(saved, dict):
+            return self._day_cap, self._month_cap
+        return (
+            Decimal(str(saved.get("day_cap_usd", self._day_cap))),
+            Decimal(str(saved.get("month_cap_usd", self._month_cap))),
+        )
 
     async def record(
         self,
@@ -169,6 +197,7 @@ class PersistedSpendGuard:
         status: str = "ok",
         trace_id: str | None = None,
         conversation_id: uuid.UUID | None = None,
+        session_id: uuid.UUID | None = None,
         error: str | None = None,
     ) -> uuid.UUID:
         """Insert a row into ``llm_calls`` and return its id.
@@ -190,6 +219,7 @@ class PersistedSpendGuard:
             status: ``"ok"`` (default) or ``"error"``.
             trace_id: Optional correlation id for distributed tracing.
             conversation_id: UUID of the associated conversation, if any.
+            session_id: UUID of the authenticated session, if any.
             error: Error message when ``status="error"``.
         """
         row_id = uuid.uuid4()
@@ -207,10 +237,49 @@ class PersistedSpendGuard:
                 status=status,
                 trace_id=trace_id,
                 conversation_id=conversation_id,
+                session_id=session_id,
                 error=error,
             )
         )
         return row_id
+
+    async def settle(
+        self,
+        conn: AsyncConnection,
+        call_id: uuid.UUID,
+        *,
+        input_tokens: int,
+        output_tokens: int,
+        cost: Decimal,
+        status: str = "ok",
+        error: str | None = None,
+    ) -> None:
+        """Replace the estimate stored by ``record`` with the final figures.
+
+        For long calls: ``record`` the estimated cost in the same transaction as
+        ``reserve``, commit to release the lock, then ``settle`` afterwards.  If
+        the caller never gets there, the estimate stays and the cap still holds.
+
+        Args:
+            conn: Open ``AsyncConnection`` inside an active transaction.
+            call_id: Id returned by ``record``.
+            input_tokens: Prompt tokens consumed.
+            output_tokens: Completion tokens generated.
+            cost: Actual cost in USD.
+            status: ``"ok"`` or ``"error"`` (the values ``llm_calls`` accepts).
+            error: Error message when ``status="error"``.
+        """
+        await conn.execute(
+            sa.update(t_llm_calls)
+            .where(t_llm_calls.c.id == call_id)
+            .values(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cost_usd=cost,
+                status=status,
+                error=error,
+            )
+        )
 
     async def status(self, conn: AsyncConnection) -> SpendStatus:
         """Return current day/month totals and cap values.
@@ -221,11 +290,12 @@ class PersistedSpendGuard:
         day_total = await _get_day_total(conn)
         month_total = await _get_month_total(conn)
         kill = await _get_kill_switch(conn)
+        day_cap, month_cap = await self._caps(conn)
         return SpendStatus(
             day_usd=day_total,
             month_usd=month_total,
-            day_cap_usd=self._day_cap,
-            month_cap_usd=self._month_cap,
+            day_cap_usd=day_cap,
+            month_cap_usd=month_cap,
             kill_switch=kill,
         )
 
@@ -263,6 +333,23 @@ class PersistedSpendGuard:
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+
+async def _alert_if_needed(
+    conn: AsyncConnection, period: str, period_key: str, spent: Decimal, cap: Decimal
+) -> None:
+    """Queue one ``spend_alert`` email for the highest threshold reached."""
+    if cap <= 0:
+        return
+    for percent in _ALERT_PERCENTS:
+        if spent * 100 >= cap * percent:
+            await enqueue(
+                conn,
+                "spend_alert",
+                {"spent_usd": float(spent), "ceiling_usd": float(cap), "period": period},
+                idempotency_key=f"spend_alert:{period}:{period_key}:{percent}",
+            )
+            return
 
 
 async def _get_day_total(conn: AsyncConnection) -> Decimal:

@@ -7,8 +7,8 @@ starting points, tuned with the evaluation harness in S-05 (R1.10).
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, fields
 from datetime import date
 
 from src.modules.ingestion.doc_types import AdrStatus, DocType
@@ -17,6 +17,10 @@ from src.modules.retrieval.hybrid import ChunkMatch
 __all__ = [
     "RankingWeights",
     "ScoredChunk",
+    "add_discussed",
+    "add_introduction",
+    "doc_cap",
+    "merge_matches",
     "rank_chunks",
 ]
 
@@ -72,6 +76,7 @@ class ScoredChunk:
     path: str
     title: str | None
     adr_status: str | None
+    url: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -115,13 +120,30 @@ def _score(
         s *= weights.status_note_penalty
     if match.adr_status == AdrStatus.SUPERSEDED:
         s *= weights.superseded_penalty
-    s *= _recency(match.doc_date, weights)
-    return s
+    return s * _recency(match.doc_date, weights)
+
+
+def _scored(match: ChunkMatch, score: float) -> ScoredChunk:
+    """Return *match* with its final score."""
+    values = {f.name: getattr(match, f.name) for f in fields(ScoredChunk) if f.name != "score"}
+    values["heading_path"] = list(match.heading_path)
+    return ScoredChunk(score=score, **values)
 
 
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
+
+def doc_cap(matches: list[ChunkMatch], scope_tool_id: uuid.UUID | None, top_k: int) -> int:
+    """Return how many chunks one document may give.
+
+    Normally two, for variety. A chosen tool may have only a README, which can
+    then fill the whole result.
+    """
+    if scope_tool_id is None or not matches:
+        return 2
+    return max(2, top_k // len({m.document_id for m in matches}))
 
 
 def rank_chunks(
@@ -162,25 +184,43 @@ def rank_chunks(
         if doc_counts[m.document_id] >= per_doc_cap:
             continue
         doc_counts[m.document_id] += 1
-        result.append(
-            ScoredChunk(
-                chunk_id=m.chunk_id,
-                score=s,
-                tool_id=m.tool_id,
-                document_id=m.document_id,
-                document_version_id=m.document_version_id,
-                ordinal=m.ordinal,
-                heading_path=list(m.heading_path),
-                text=m.text,
-                token_count=m.token_count,
-                doc_type=m.doc_type,
-                doc_date=m.doc_date,
-                authoritative=m.authoritative,
-                restricted=m.restricted,
-                path=m.path,
-                title=m.title,
-                adr_status=m.adr_status,
-            )
-        )
+        result.append(_scored(m, s))
 
     return result
+
+
+def merge_matches(*searches: list[ChunkMatch]) -> list[ChunkMatch]:
+    """Join the results of several searches; a chunk found twice keeps its best score."""
+    best: dict[uuid.UUID, ChunkMatch] = {}
+    for match in (m for matches in searches for m in matches):
+        known = best.get(match.chunk_id)
+        if known is None or match.rrf_score > known.rrf_score:
+            best[match.chunk_id] = match
+    return list(best.values())
+
+
+def add_discussed(
+    ranked: list[ScoredChunk], discussed: list[ChunkMatch], top_k: int
+) -> list[ScoredChunk]:
+    """Return the best of *ranked* followed by the *discussed* chunks, *top_k* in all.
+
+    The weakest results make room, but the last chunk of a tool stays while another
+    tool has several, so a comparison still sees every tool that was found.
+    """
+    ids = {match.chunk_id for match in discussed}
+    result = [chunk for chunk in ranked if chunk.chunk_id not in ids]
+    result += [_scored(m, 0.0) for m in discussed]
+    while len(result) > top_k:
+        per_tool = Counter(chunk.tool_id for chunk in result)
+        removable = range(len(result) - len(discussed) - 1, -1, -1)
+        spare = (i for i in removable if per_tool[result[i].tool_id] > 1)
+        del result[next(spare, removable[0])]
+    return result
+
+
+def add_introduction(
+    ranked: list[ScoredChunk], introduction: list[ChunkMatch]
+) -> list[ScoredChunk]:
+    """Return *ranked* followed by the introduction chunks that it does not have yet."""
+    found = {chunk.chunk_id for chunk in ranked}
+    return ranked + [_scored(m, 0.0) for m in introduction if m.chunk_id not in found]

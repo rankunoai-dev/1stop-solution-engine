@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
 import { NavBar } from '../../components/NavBar'
+import { AdminNav } from '../../components/AdminNav'
 import { SpendChart } from '../../components/SpendChart'
 import { api } from '../../api/client'
 import type { SpendResponse } from '../../api/types'
@@ -10,7 +10,6 @@ function fmtUsd(v: number): string {
 }
 
 export function AdminSpendPage() {
-  const location = useLocation()
   const [data, setData] = useState<SpendResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -37,7 +36,7 @@ export function AdminSpendPage() {
     if (data === null) return
     setToggling(true)
     try {
-      await api.setKillSwitch(!data.guard_status.kill_switch)
+      await api.setKillSwitch(!data.guard.kill_switch)
       await load()
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Failed to toggle kill switch')
@@ -46,7 +45,7 @@ export function AdminSpendPage() {
     }
   }
 
-  const gs = data?.guard_status
+  const gs = data?.guard
 
   return (
     <div className="page-shell">
@@ -55,26 +54,7 @@ export function AdminSpendPage() {
         <div className="admin-page__header">
           <h1 className="admin-page__title">Admin</h1>
         </div>
-        <nav className="admin-nav">
-          <Link
-            to="/admin/users"
-            className={`admin-nav__link${location.pathname === '/admin/users' ? ' active' : ''}`}
-          >
-            Users
-          </Link>
-          <Link
-            to="/admin/spend"
-            className={`admin-nav__link${location.pathname === '/admin/spend' ? ' active' : ''}`}
-          >
-            Spend
-          </Link>
-          <Link
-            to="/admin/jobs"
-            className={`admin-nav__link${location.pathname === '/admin/jobs' ? ' active' : ''}`}
-          >
-            Jobs
-          </Link>
-        </nav>
+        <AdminNav />
 
         {loading && <p style={{ color: 'var(--color-text-muted)' }}>Loading…</p>}
         {error !== null && <p className="form-error">{error}</p>}
@@ -106,21 +86,21 @@ export function AdminSpendPage() {
               <div className="stat-cards-row">
                 <div className="stat-card">
                   <div className="stat-card__label">Day spent</div>
-                  <div className="stat-card__value">{fmtUsd(gs.day_spent)}</div>
-                  <div className="stat-card__sub">cap: {fmtUsd(gs.day_cap)}</div>
+                  <div className="stat-card__value">{fmtUsd(gs.day_spent_usd)}</div>
+                  <div className="stat-card__sub">cap: {fmtUsd(gs.day_cap_usd)}</div>
                 </div>
                 <div className="stat-card">
                   <div className="stat-card__label">Month spent</div>
-                  <div className="stat-card__value">{fmtUsd(gs.month_spent)}</div>
-                  <div className="stat-card__sub">cap: {fmtUsd(gs.month_cap)}</div>
+                  <div className="stat-card__value">{fmtUsd(gs.month_spent_usd)}</div>
+                  <div className="stat-card__sub">cap: {fmtUsd(gs.month_cap_usd)}</div>
                 </div>
                 <div className="stat-card">
                   <div className="stat-card__label">Day remaining</div>
-                  <div className="stat-card__value">{fmtUsd(Math.max(0, gs.day_cap - gs.day_spent))}</div>
+                  <div className="stat-card__value">{fmtUsd(Math.max(0, gs.day_cap_usd - gs.day_spent_usd))}</div>
                 </div>
                 <div className="stat-card">
                   <div className="stat-card__label">Month remaining</div>
-                  <div className="stat-card__value">{fmtUsd(Math.max(0, gs.month_cap - gs.month_spent))}</div>
+                  <div className="stat-card__value">{fmtUsd(Math.max(0, gs.month_cap_usd - gs.month_spent_usd))}</div>
                 </div>
               </div>
             )}

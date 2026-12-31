@@ -86,7 +86,9 @@ async def _create_source(
 ) -> uuid.UUID:
     src_id = uuid.uuid4()
     await conn.execute(
-        sa.insert(t_sources).values(id=src_id, space_id=space_id, tool_id=tool_id, kind="test")
+        sa.insert(t_sources).values(
+            id=src_id, space_id=space_id, tool_id=tool_id, kind="github_repo"
+        )
     )
     return src_id
 
@@ -104,16 +106,6 @@ async def _create_doc_and_version(
     doc_id = uuid.uuid4()
     ver_id = uuid.uuid4()
     await conn.execute(
-        sa.insert(t_document_versions).values(
-            id=ver_id,
-            document_id=doc_id,
-            revision="rev1",
-            content_hash="abc",
-            raw_content="content",
-            byte_size=7,
-        )
-    )
-    await conn.execute(
         sa.insert(t_documents).values(
             id=doc_id,
             space_id=space_id,
@@ -124,8 +116,20 @@ async def _create_doc_and_version(
             doc_type="guide",
             authoritative=False,
             restricted=False,
-            current_version_id=ver_id,
         )
+    )
+    await conn.execute(
+        sa.insert(t_document_versions).values(
+            id=ver_id,
+            document_id=doc_id,
+            revision="rev1",
+            content_hash="abc",
+            raw_content="content",
+            byte_size=7,
+        )
+    )
+    await conn.execute(
+        sa.update(t_documents).where(t_documents.c.id == doc_id).values(current_version_id=ver_id)
     )
     return doc_id, ver_id
 
@@ -316,7 +320,7 @@ class TestHybridSearchIntegration:
         sid_a = await _create_space(db_conn, slug="space-a")
         sid_b = await _create_space(db_conn, slug="space-b")
         tid_a = await _create_tool(db_conn, sid_a)
-        tid_b = await _create_tool(db_conn, sid_b)
+        tid_b = await _create_tool(db_conn, sid_b, slug="test-tool-b")
         src_a = await _create_source(db_conn, sid_a, tid_a)
         src_b = await _create_source(db_conn, sid_b, tid_b)
         _, ver_a = await _create_doc_and_version(db_conn, sid_a, tid_a, src_a)

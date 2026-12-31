@@ -31,14 +31,14 @@ import logging
 import os
 import sys
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 # psycopg async requires SelectorEventLoop; Windows defaults to ProactorEventLoop.
 # Set this at import time so uvicorn reload subprocesses also get the right policy.
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -52,13 +52,13 @@ from src.modules.api.routes_admin_sync import router_admin_sync
 from src.modules.api.routes_admin_users import router_admin_users
 from src.modules.api.routes_auth import router_auth
 from src.modules.api.routes_catalog import router_catalog
-from src.modules.api.routes_chat import router_chat, router_conversations
+from src.modules.api.routes_chat import finish_running_answers, router_chat, router_conversations
 from src.modules.api.routes_tools import router_tools
-from src.modules.assistant.housekeeping import register_handlers as register_housekeeping
 from src.modules.platform.auth import bootstrap_admin
 from src.modules.platform.db import transaction
-from src.modules.platform.feedback_digest import register_handlers as register_feedback_digest
+from src.modules.platform.handlers import build_worker_loops, register_all_handlers
 from src.modules.platform.settings import get_onestop_settings
+from src.modules.platform.worker import WorkerLoop
 
 __all__ = ["app", "create_app"]
 
@@ -75,15 +75,30 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-        """Run startup/shutdown hooks."""
+        """Run startup/shutdown hooks and optional in-process background worker."""
         _ = app  # FastAPI passes the app; not used here
-        register_housekeeping()
-        register_feedback_digest()
+        register_all_handlers()
         s = get_onestop_settings()
         if s.bootstrap_admin_email:
             async with transaction() as conn:
                 await bootstrap_admin(conn, s.bootstrap_admin_email)
-        yield
+
+        worker_loops: list[WorkerLoop] = []
+        worker_tasks: list[asyncio.Task[None]] = []
+        if os.environ.get("ONESTOP_RUN_WORKER", "1") == "1" and s.database_url:
+            worker_loops = build_worker_loops()
+            worker_tasks = [asyncio.create_task(w.run_until_stopped()) for w in worker_loops]
+            _logger.info("Background worker started with %d loops", len(worker_loops))
+        try:
+            yield
+        finally:
+            await finish_running_answers()
+            for worker_loop in worker_loops:
+                worker_loop.stop()
+            for worker_task in worker_tasks:
+                worker_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker_task
 
     application = FastAPI(title="1Stop API", lifespan=lifespan)
 
@@ -96,9 +111,17 @@ def create_app() -> FastAPI:
         )
 
     # -- CORS -----------------------------------------------------------------
-    cors_origins: list[str] = (
-        [s.app_url] if s.environment == Environment.PRODUCTION and s.app_url else ["*"]
-    )
+    if s.app_url:
+        cors_origins: list[str] = [s.app_url]
+    elif s.environment == Environment.PRODUCTION:
+        cors_origins = []
+    else:
+        cors_origins = [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+        ]
 
     application.add_middleware(
         CORSMiddleware,
@@ -127,6 +150,7 @@ def create_app() -> FastAPI:
 
     # -- Health ---------------------------------------------------------------
     @application.get("/health", tags=["ops"])
+    @application.get("/api/health", tags=["ops"])
     async def health() -> dict[str, str]:
         """Return service health. No auth required."""
         return {"status": "ok"}
@@ -148,16 +172,19 @@ def create_app() -> FastAPI:
     static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "web", "dist")
     if os.path.isdir(static_dir):
         index_html = os.path.join(static_dir, "index.html")
+        assets_dir = os.path.join(static_dir, "assets")
 
         # Static assets must be mounted BEFORE the catch-all route so that
         # /assets/... requests get the correct MIME type, not index.html.
-        application.mount(
-            "/assets", StaticFiles(directory=os.path.join(static_dir, "assets")), name="assets"
-        )
+        if os.path.isdir(assets_dir):
+            application.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
         @application.get("/{full_path:path}", include_in_schema=False)
         async def _spa_fallback(full_path: str) -> FileResponse:
-            return FileResponse(index_html)
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            # Never cached: after an update an old page would ask for files that are gone.
+            return FileResponse(index_html, headers={"Cache-Control": "no-store"})
 
     return application
 

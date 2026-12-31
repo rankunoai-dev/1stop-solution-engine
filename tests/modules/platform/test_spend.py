@@ -12,10 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from src.core.errors import BudgetExceededError
 from src.modules.platform.spend import (
+    SPEND_CAPS_KEY,
     CapExceededError,
     PersistedSpendGuard,
     SpendStatus,
 )
+from src.modules.platform.tables import t_jobs, t_settings_kv
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -37,7 +39,7 @@ def _make_reserve_conn(
     day_total: Decimal = Decimal("0"),
     month_total: Decimal = Decimal("0"),
 ) -> AsyncMock:
-    """Mock conn with side_effect for the 4 execute calls in reserve()."""
+    """Mock conn that answers reserve(): lock, kill switch, caps, totals, alerts."""
     conn = AsyncMock(spec=AsyncConnection)
 
     advisory = MagicMock()
@@ -51,7 +53,21 @@ def _make_reserve_conn(
     month_result = MagicMock()
     month_result.scalar_one.return_value = month_total
 
-    conn.execute.side_effect = [advisory, kill_result, day_result, month_result]
+    caps_result = MagicMock()
+    caps_result.scalar_one_or_none.return_value = None
+
+    alert_result = MagicMock()
+    alert_result.scalar_one.return_value = uuid.uuid4()
+
+    conn.execute.side_effect = [
+        advisory,
+        kill_result,
+        caps_result,
+        day_result,
+        month_result,
+        alert_result,
+        alert_result,
+    ]
     return conn
 
 
@@ -60,7 +76,7 @@ def _make_status_conn(
     month_total: Decimal = Decimal("0"),
     kill_switch: bool | None = None,
 ) -> AsyncMock:
-    """Mock conn for the 3 execute calls in status()."""
+    """Mock conn for the 4 execute calls in status()."""
     conn = AsyncMock(spec=AsyncConnection)
 
     day_result = MagicMock()
@@ -72,7 +88,10 @@ def _make_status_conn(
     kill_result = MagicMock()
     kill_result.scalar_one_or_none.return_value = kill_switch
 
-    conn.execute.side_effect = [day_result, month_result, kill_result]
+    caps_result = MagicMock()
+    caps_result.scalar_one_or_none.return_value = None
+
+    conn.execute.side_effect = [day_result, month_result, kill_result, caps_result]
     return conn
 
 
@@ -329,3 +348,30 @@ class TestPersistedSpendGuardIntegration:
     async def test_reserve_allows_exact_cap(self, db_conn: AsyncConnection):
         guard = PersistedSpendGuard(Decimal("0.01"), Decimal("50.00"))
         await guard.reserve(db_conn, Decimal("0.01"))
+
+
+@pytest.mark.integration
+class TestSavedCapsAndAlerts:
+    async def test_saved_caps_replace_the_configured_ones(self, db_conn: AsyncConnection):
+        guard = _guard(day_cap=Decimal("1000"), month_cap=Decimal("1000"))
+        await guard.reserve(db_conn, Decimal("5"))
+        await db_conn.execute(
+            sa.insert(t_settings_kv).values(
+                key=SPEND_CAPS_KEY, value={"day_cap_usd": 2.0, "month_cap_usd": 20.0}
+            )
+        )
+        status = await guard.status(db_conn)
+        assert (status.day_cap_usd, status.month_cap_usd) == (Decimal("2.0"), Decimal("20.0"))
+        with pytest.raises(CapExceededError):
+            await guard.reserve(db_conn, Decimal("5"))
+
+    async def test_each_threshold_queues_one_alert(self, db_conn: AsyncConnection):
+        await db_conn.execute(sa.delete(t_jobs).where(t_jobs.c.kind == "spend_alert"))
+        day_total = (await _guard().status(db_conn)).day_usd
+        guard = _guard(day_cap=day_total + Decimal("100"), month_cap=Decimal("1000000"))
+        for cost in ("10", "60", "60", "85"):
+            await guard.reserve(db_conn, Decimal(cost))
+        keys = await db_conn.execute(
+            sa.select(t_jobs.c.idempotency_key).where(t_jobs.c.kind == "spend_alert")
+        )
+        assert sorted(key.rsplit(":", 1)[1] for key in keys.scalars()) == ["50", "80"]

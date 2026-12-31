@@ -42,11 +42,19 @@ _ONESTOP_SCHEMA = "onestop"
 
 
 def _get_sync_url() -> str:
-    """Return the sync psycopg3 URL from DATABASE_URL or OneStopSettings.
+    """Return the sync psycopg3 URL to migrate.
+
+    A URL set on the Alembic config by the caller wins.  The tests do that, and
+    ignoring it would make them migrate, and then empty, the database named in
+    DATABASE_URL.  Otherwise it comes from DATABASE_URL or OneStopSettings.
 
     The async URL variant (``+psycopg_async://``) is normalised to the sync one
     because Alembic uses synchronous connections.
     """
+    configured = context.config.get_main_option("sqlalchemy.url") or ""
+    if configured and not configured.endswith("/placeholder"):
+        return configured.replace("+psycopg_async://", "+psycopg://")
+
     url = os.environ.get("DATABASE_URL", "")
     if not url:
         # Fall back to settings (which may in turn read from .env).

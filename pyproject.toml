@@ -22,7 +22,7 @@ dependencies = [
     "psycopg[binary]>=3.1",
     "alembic>=1.13",
     # R0.9 – API layer
-    "fastapi>=0.111,<1.0",
+    "fastapi>=0.121,<1.0",
     # R0.10 – LLM provider (OllamaAdapter uses httpx at runtime)
     "httpx>=0.27",
     # R0.11 – CLI and ASGI server
@@ -32,6 +32,13 @@ dependencies = [
     "pyyaml>=6.0",
     # R1.7 – local embedding model (BAAI/bge-small-en-v1.5, 384 dims, CPU)
     "fastembed>=0.3,<1.0",
+    # R1.2 – Google Drive sign-in and the Excel tool registry
+    "cryptography>=42.0",
+    "openpyxl>=3.1",
+    # Word, PowerPoint and PDF files as documents
+    "python-docx>=1.1",
+    "python-pptx>=1.0",
+    "pypdf>=5.0",
 ]
 
 [project.scripts]
@@ -51,6 +58,8 @@ dev = [
     "python-multipart>=0.0.9",
     # R0.10 – HTTP mock for OllamaAdapter tests
     "respx>=0.20",
+    # R1.2 – mypy type stubs for openpyxl
+    "types-openpyxl>=3.1",
     # R1.5 – mypy type stubs for pyyaml
     "types-PyYAML>=6.0",
 ]
@@ -118,6 +127,11 @@ disallow_untyped_defs = false
 # "missing library stubs" error.  The adapter wraps it behind the Embedder
 # Protocol so callers never depend on fastembed types directly.
 module = "fastembed.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# python-pptx has no type information.
+module = "pptx.*"
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------

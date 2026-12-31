@@ -45,6 +45,26 @@ class TestModelValidation:
             assert "nonexistent-xyz" in str(exc_info.value)
 
     @pytest.mark.asyncio
+    async def test_short_model_name_matches_latest_tag(self) -> None:
+        """Configured 'llama3.2' should match Ollama's 'llama3.2:latest' tag."""
+        adapter = OllamaAdapter("llama3.2", base_url="http://localhost:11434")
+
+        with respx.mock:
+            respx.get("http://localhost:11434/api/tags").mock(
+                return_value=httpx.Response(200, json={"models": [{"name": "llama3.2:latest"}]})
+            )
+            await adapter.validate_model()
+        await adapter.aclose()
+
+    @pytest.mark.asyncio
+    async def test_aclose_closes_client(self) -> None:
+        """aclose() must close the underlying httpx AsyncClient."""
+        adapter = OllamaAdapter("llama3.2", base_url="http://localhost:11434")
+        assert adapter._client.is_closed is False
+        await adapter.aclose()
+        assert adapter._client.is_closed is True
+
+    @pytest.mark.asyncio
     async def test_api_tags_endpoint_unavailable(self) -> None:
         """Should fail if /api/tags endpoint is unreachable."""
         adapter = OllamaAdapter("qwen2.5:32b", base_url="http://localhost:11434")
@@ -206,6 +226,79 @@ class TestConcurrentState:
             # Both should have recorded tokens (even if same due to mock)
             assert usage1.input_tokens > 0
             assert usage2.input_tokens > 0
+
+    @pytest.mark.asyncio
+    async def test_concurrent_tasks_isolate_usage(self) -> None:
+        """BP-05: concurrent async tasks sharing one adapter keep distinct usage."""
+        adapter = OllamaAdapter("qwen2.5:32b", base_url="http://localhost:11434")
+        done_bodies = {
+            "q1": json.dumps({"done": True, "prompt_eval_count": 111, "eval_count": 11}) + "\n",
+            "q2": json.dumps({"done": True, "prompt_eval_count": 222, "eval_count": 22}) + "\n",
+        }
+
+        def chat_handler(request: httpx.Request) -> httpx.Response:
+            payload = json.loads(request.content)
+            key = payload["messages"][0]["content"]
+            return httpx.Response(200, text=done_bodies[key])
+
+        async def run_one(prompt: str) -> tuple[int, int]:
+            async for _ in adapter.stream([Message(role="user", content=prompt)]):
+                pass
+            await asyncio.sleep(0.01)
+            usage = await adapter.get_usage()
+            return usage.input_tokens, usage.output_tokens
+
+        with respx.mock:
+            respx.get("http://localhost:11434/api/tags").mock(
+                return_value=httpx.Response(200, json={"models": [{"name": "qwen2.5:32b"}]})
+            )
+            respx.post("http://localhost:11434/api/chat").mock(side_effect=chat_handler)
+            res1, res2 = await asyncio.gather(run_one("q1"), run_one("q2"))
+
+        await adapter.aclose()
+        assert res1 == (111, 11)
+        assert res2 == (222, 22)
+
+    @pytest.mark.asyncio
+    async def test_silent_mid_stream_hang_times_out(self) -> None:
+        """BP-06: silent hang awaiting the next line raises IntegrationError."""
+        from contextlib import asynccontextmanager
+        from unittest.mock import patch
+
+        adapter = OllamaAdapter("qwen2.5:32b", base_url="http://localhost:11434")
+
+        class HangingResponse:
+            def raise_for_status(self) -> None:
+                return None
+
+            async def aiter_text(self):  # type: ignore[no-untyped-def]
+                yield json.dumps({"message": {"content": "first"}}) + "\n"
+                await asyncio.sleep(5)
+
+        @asynccontextmanager
+        async def fake_stream(*args, **kwargs):  # type: ignore[no-untyped-def]
+            yield HangingResponse()
+
+        real_timeout = asyncio.timeout
+
+        @asynccontextmanager
+        async def short_timeout(seconds):  # type: ignore[no-untyped-def]
+            limit = 0.05 if seconds == 10 else seconds
+            async with real_timeout(limit):
+                yield
+
+        with (
+            respx.mock,
+            patch.object(adapter._client, "stream", fake_stream),
+            patch("src.integrations.llm._stream.asyncio.timeout", short_timeout),
+        ):
+            respx.get("http://localhost:11434/api/tags").mock(
+                return_value=httpx.Response(200, json={"models": [{"name": "qwen2.5:32b"}]})
+            )
+            with pytest.raises(IntegrationError, match="10s"):
+                async for _ in adapter.stream([Message(role="user", content="Hi")]):
+                    pass
+        await adapter.aclose()
 
 
 class TestHappyPath:

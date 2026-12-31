@@ -88,6 +88,36 @@ class TestTick:
             await tick(conn)
         assert mock_enqueue.call_args.args[1] == "housekeeping"
 
+    async def test_select_uses_for_update_skip_locked(self):
+        conn = self._make_conn([])
+        await tick(conn)
+        select_stmt = conn.execute.call_args_list[0].args[0]
+        compiled = str(select_stmt.compile(dialect=sa.dialects.postgresql.dialect()))
+        assert "FOR UPDATE SKIP LOCKED" in compiled
+
+    async def test_overdue_schedule_skips_missed_intervals(self):
+        now = datetime.now(UTC)
+        # Overdue by 5 days on a 1-day interval — should jump strictly past now.
+        overdue = now - timedelta(days=5, minutes=10)
+        rows = [{"name": "daily_job", "interval": timedelta(days=1), "next_run_at": overdue}]
+        conn = self._make_conn(rows)
+        with patch("src.modules.platform.scheduler.enqueue", new_callable=AsyncMock):
+            await tick(conn)
+        update_stmt = conn.execute.call_args_list[1].args[0]
+        compiled = update_stmt.compile(dialect=sa.dialects.postgresql.dialect())
+        new_next = compiled.params["next_run_at"]
+        assert new_next > now
+        assert (new_next - now) <= timedelta(days=1)
+
+    async def test_zero_interval_does_not_loop_forever(self):
+        now = datetime.now(UTC)
+        overdue = now - timedelta(minutes=5)
+        rows = [{"name": "bad_job", "interval": timedelta(0), "next_run_at": overdue}]
+        conn = self._make_conn(rows)
+        with patch("src.modules.platform.scheduler.enqueue", new_callable=AsyncMock):
+            count = await tick(conn)
+        assert count == 1
+
 
 # ---------------------------------------------------------------------------
 # Integration tests

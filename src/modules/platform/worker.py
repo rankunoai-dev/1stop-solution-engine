@@ -15,11 +15,12 @@ Usage (in the FastAPI lifespan or a standalone process)::
 
 Design notes
 ------------
-- Each ``run_once`` call opens its own transaction.  The claim, handler
-  execution, and status update (complete/fail) all commit together.
-- If the process is killed mid-job the transaction rolls back, and the job
-  returns to its previous status.  The stale-lock timeout in ``claim``
-  recovers it on the next poll.
+- A claim is committed before the handler starts, and the result is saved in a
+  second transaction.  Other connections therefore see the job as ``running``
+  and never wait for its row lock while a long sync is busy.
+- While a handler runs, the worker renews the job's lock.  If the process is
+  killed, the renewals stop and ``claim`` picks the job up again once the lock
+  has expired.  A normal shutdown puts the job straight back in the queue.
 - ``WorkerLoop`` accepts an ``engine`` for test injection.  In production
   it calls ``get_engine()`` on each iteration so the engine is never held
   across a restart.
@@ -28,9 +29,10 @@ Design notes
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid as _uuid
 
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.modules.platform.jobs import (
     _HANDLERS,
@@ -38,10 +40,16 @@ from src.modules.platform.jobs import (
     claim,
     complete,
     fail,
+    release,
+    renew_lock,
 )
 from src.modules.platform.scheduler import tick
 
 __all__ = ["WorkerLoop"]
+
+_logger = logging.getLogger(__name__)
+
+_MAX_ERROR_DELAY_S = 60.0
 
 
 class WorkerLoop:
@@ -51,7 +59,7 @@ class WorkerLoop:
         self,
         kinds: list[str],
         poll_interval_s: float = 2.0,
-        lock_expiry_s: int = 30,
+        lock_expiry_s: int = 900,
         *,
         run_scheduler: bool = True,
         engine: AsyncEngine | None = None,
@@ -92,25 +100,63 @@ class WorkerLoop:
             job = await claim(conn, self._worker_id, self._kinds, lock_expiry_s=self._lock_expiry_s)
             if job is None:
                 return False
-            await self._dispatch(conn, job)
+        await self._execute(engine, job)
         return True
 
-    async def _dispatch(self, conn: AsyncConnection, job: ClaimedJob) -> None:
+    async def _execute(self, engine: AsyncEngine, job: ClaimedJob) -> None:
+        """Run the handler for a claimed job and save the result."""
+        error: str | None = None
         handler = _HANDLERS.get(job.kind)
         if handler is None:
-            await fail(conn, job.id, f"No handler registered for kind '{job.kind}'")
-            return
-        try:
-            await handler(job)
-            await complete(conn, job.id)
-        except Exception as exc:  # noqa: BLE001
-            await fail(conn, job.id, str(exc))
+            error = f"No handler registered for kind '{job.kind}'"
+        else:
+            renewal = asyncio.create_task(self._renew_lock(engine, job.id))
+            try:
+                await handler(job)
+            except asyncio.CancelledError:
+                async with engine.begin() as conn:
+                    await release(conn, job.id)
+                raise
+            except Exception as exc:
+                _logger.exception("worker: job %s (%s) failed", job.id, job.kind)
+                error = str(exc) or type(exc).__name__
+            finally:
+                renewal.cancel()
+
+        async with engine.begin() as conn:
+            if error is None:
+                await complete(conn, job.id)
+            else:
+                await fail(conn, job.id, error)
+
+    async def _renew_lock(self, engine: AsyncEngine, job_id: _uuid.UUID) -> None:
+        """Renew the job's lock until cancelled, so a long job is not claimed twice."""
+        while True:
+            await asyncio.sleep(self._lock_expiry_s / 3)
+            try:
+                async with engine.begin() as conn:
+                    await renew_lock(conn, job_id, self._worker_id)
+            except Exception:
+                _logger.exception("worker: could not renew the lock of job %s", job_id)
 
     async def run_until_stopped(self) -> None:
-        """Poll and dispatch indefinitely until ``stop()`` is called."""
+        """Poll and dispatch indefinitely until ``stop()`` is called.
+
+        A database error must not end the loop: nothing restarts it, so emails
+        and syncs would stop until the next deploy.  It is logged and retried
+        with a growing delay instead.
+        """
         self._running = True
+        error_delay_s = self._poll_interval_s
         while self._running:
-            processed = await self.run_once()
+            try:
+                processed = await self.run_once()
+            except Exception:
+                _logger.exception("worker: poll failed; next try in %.0fs", error_delay_s)
+                await asyncio.sleep(error_delay_s)
+                error_delay_s = min(error_delay_s * 2, _MAX_ERROR_DELAY_S)
+                continue
+            error_delay_s = self._poll_interval_s
             if not processed:
                 await asyncio.sleep(self._poll_interval_s)
 

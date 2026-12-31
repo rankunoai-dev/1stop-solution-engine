@@ -78,5 +78,14 @@ class IntegrationError(RankunoError):
         super().__init__(f"Integration '{service}' failed: {detail}")
 
 
+class ProviderBusyError(IntegrationError):
+    """A provider refused the call because its rate limit is used up (HTTP 429)."""
+
+    def __init__(self, service: str, detail: str, retry_after_s: float | None = None) -> None:
+        """Record how long the provider asks us to wait, when it says so."""
+        self.retry_after_s = retry_after_s
+        super().__init__(service, detail)
+
+
 class ToolExecutionError(RankunoError):
     """A tool's own logic failed. Wraps the original exception as `__cause__`."""

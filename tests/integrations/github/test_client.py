@@ -2,10 +2,9 @@
 
 Covers:
   - current_revision: happy path, SHA caching, 404/403 errors
-  - list_paths: blob selection, security exclusions, per-file size limit,
-    20-MiB repo cap
+  - list_paths: blob selection, security exclusions, per-file size limits
   - read_file: happy path, 404/403 handling, security gate on direct calls,
-    binary skip, per-file size limit, 20-MiB running cap
+    binary skip, per-file size limit, download limit
   - _request: retry on 5xx, no retry on 403/404
 """
 
@@ -21,6 +20,8 @@ from src.core.errors import IntegrationError
 from src.integrations.github.client import (
     _REGISTRY,
     GitHubContentProvider,
+    Repository,
+    list_repositories,
 )
 
 __all__ = []
@@ -106,6 +107,19 @@ class TestCurrentRevision:
             respx.get(COMMITS_URL).mock(return_value=httpx.Response(404))
             with pytest.raises(IntegrationError, match="not found"):
                 provider.current_revision()
+
+    def test_401_names_the_token_and_is_not_retried(self, provider: GitHubContentProvider) -> None:
+        with respx.mock:
+            route = respx.get(COMMITS_URL).mock(return_value=httpx.Response(401))
+            with pytest.raises(PermissionError, match="GITHUB_TOKEN"):
+                provider.current_revision()
+            assert route.call_count == 1
+
+    def test_no_token_sends_no_authorization_header(self) -> None:
+        with respx.mock:
+            route = respx.get(COMMITS_URL).mock(return_value=_commits_mock())
+            GitHubContentProvider(token=None, repo=REPO, branch=BRANCH).current_revision()
+            assert "authorization" not in route.calls.last.request.headers
 
     def test_403_raises_integration_error(self, provider: GitHubContentProvider) -> None:
         with respx.mock:
@@ -201,16 +215,37 @@ class TestListPaths:
             assert "large_binary.bin" not in paths
             assert "README.md" in paths
 
-    def test_repo_size_cap_stops_at_20_mib(
-        self, provider: GitHubContentProvider, monkeypatch: pytest.MonkeyPatch
+    def test_large_office_files_are_listed_and_unreadable_ones_named(
+        self, provider: GitHubContentProvider
     ) -> None:
-        # Lower the repo cap to 1000 bytes so we can test with small blobs.
-        monkeypatch.setattr("src.integrations.github.client._REPO_SIZE_LIMIT", 1_000)
         with respx.mock:
-            # 600 + 500 = 1100 > 1000 cap; only first file fits.
-            self._setup([_blob("a.md", 600), _blob("b.md", 500)])
-            paths = provider.list_paths()
-            assert paths == ["a.md"]
+            self._setup(
+                [
+                    _blob("report.docx", 9_000_000) | {"sha": "s1"},
+                    _blob("huge.pdf", 30_000_000),
+                    _blob("old.doc", 10),
+                    _blob("photo.png", 30_000_000),
+                ]
+            )
+            assert provider.list_paths() == ["report.docx"]
+            assert provider.file_version("report.docx") == "s1"
+            assert provider.file_version("gone.md") is None
+            assert provider.skipped_files() == {
+                "huge.pdf": "too large",
+                "old.doc": "old format, save it as .docx",
+            }
+
+    def test_file_over_1_mib_is_read_through_its_blob(
+        self, provider: GitHubContentProvider
+    ) -> None:
+        with respx.mock:
+            self._setup([_blob("big.pdf", 2_000_000) | {"sha": "s1"}])
+            blob = respx.get(f"{BASE}/repos/{REPO}/git/blobs/s1").respond(
+                json={"encoding": "base64", "size": 2_000_000, "content": _b64("no pdf")}
+            )
+            provider.list_paths()
+            assert provider.read_file("big.pdf") is None  # damaged, but it was downloaded
+            assert blob.called
 
 
 # ---------------------------------------------------------------------------
@@ -235,13 +270,14 @@ class TestReadFile:
             respx.get(_contents_url("missing.md")).mock(return_value=httpx.Response(404))
             assert provider.read_file("missing.md") is None
 
-    def test_returns_none_for_403_logs_warning(self, provider: GitHubContentProvider) -> None:
+    def test_403_raises_instead_of_looking_deleted(self, provider: GitHubContentProvider) -> None:
         with respx.mock:
             self._setup_commits()
             respx.get(_contents_url("restricted.md")).mock(
                 return_value=httpx.Response(403, text="Forbidden")
             )
-            assert provider.read_file("restricted.md") is None
+            with pytest.raises(IntegrationError, match="forbidden"):
+                provider.read_file("restricted.md")
 
     def test_security_gate_blocks_env_on_direct_call(self, provider: GitHubContentProvider) -> None:
         # Must reject even if the caller bypasses list_paths().
@@ -304,12 +340,10 @@ class TestReadFile:
             )
             assert provider.read_file("huge.md") is None
 
-    def test_running_bytes_cap_stops_at_20_mib(
+    def test_download_limit_stops_reading(
         self, provider: GitHubContentProvider, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Lower caps to small values so two small files can trigger the repo limit.
-        monkeypatch.setattr("src.integrations.github.client._FILE_SIZE_LIMIT", 1_000)
-        monkeypatch.setattr("src.integrations.github.client._REPO_SIZE_LIMIT", 1_000)
+        monkeypatch.setattr("src.integrations.github.client._DOWNLOAD_LIMIT", 1_000)
         chunk_a = "a" * 100
         chunk_b = "b" * 100
         with respx.mock:
@@ -356,3 +390,28 @@ class TestRetry:
             respx.get(COMMITS_URL).mock(return_value=httpx.Response(500, text="error"))
             with pytest.raises(IntegrationError):
                 provider.current_revision()
+
+
+def test_web_url_points_to_the_file_on_the_branch() -> None:
+    provider = GitHubContentProvider(token=None, repo="acme/bot", branch="release/1")
+    assert (
+        provider.web_url("docs/My guide#1.md")
+        == "https://github.com/acme/bot/blob/release/1/docs/My%20guide%231.md"
+    )
+
+
+def test_all_pages_of_repositories_are_listed() -> None:
+    def page(request: httpx.Request) -> httpx.Response:
+        count = 100 if request.url.params["page"] == "1" else 1
+        names = [f"acme/r{request.url.params['page']}-{i:03}" for i in range(count)]
+        items = [{"full_name": n, "default_branch": "main", "private": True} for n in names]
+        return httpx.Response(200, json=items)
+
+    with respx.mock:
+        respx.get(f"{BASE}/user/repos").mock(side_effect=page)
+        repos = list_repositories("t")
+        assert len(repos) == 101
+        assert repos[-1] == Repository(name="acme/r2-000", branch="main", private=True)
+        respx.get(f"{BASE}/user/repos").respond(403)
+        with pytest.raises(IntegrationError):
+            list_repositories("t")

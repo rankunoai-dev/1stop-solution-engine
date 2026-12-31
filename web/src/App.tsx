@@ -9,6 +9,7 @@ import { ToolDetailPage } from './pages/ToolDetailPage'
 import { AdminUsersPage } from './pages/admin/AdminUsersPage'
 import { AdminSpendPage } from './pages/admin/AdminSpendPage'
 import { AdminJobsPage } from './pages/admin/AdminJobsPage'
+import { AdminSyncPage } from './pages/admin/AdminSyncPage'
 import { AdminCardsPage } from './pages/admin/AdminCardsPage'
 import { AdminCardReviewPage } from './pages/admin/AdminCardReviewPage'
 import { AdminHandoverPage } from './pages/admin/AdminHandoverPage'
@@ -66,6 +67,14 @@ export function App() {
             element={
               <AdminRoute>
                 <AdminJobsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/sync"
+            element={
+              <AdminRoute>
+                <AdminSyncPage />
               </AdminRoute>
             }
           />
