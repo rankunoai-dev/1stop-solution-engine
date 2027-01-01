@@ -23,7 +23,13 @@ from src.integrations.gdrive.registry import RegistryRow, parse_registry_csv, xl
 from src.modules.ingestion.sync import enqueue_sync_source
 from src.modules.platform import jobs
 from src.modules.platform.settings import OneStopSettings, get_onestop_settings
-from src.modules.platform.tables import t_registry_snapshots, t_sources, t_spaces, t_tools
+from src.modules.platform.tables import (
+    t_audit_log,
+    t_registry_snapshots,
+    t_sources,
+    t_spaces,
+    t_tools,
+)
 
 __all__ = [
     "REGISTRY_SYNC_KIND",
@@ -112,16 +118,28 @@ async def _ensure_github_source(
     repo: str,
     branch: str | None,
 ) -> uuid.UUID | None:
-    """Create or update the tool's repo source; return its id if anything changed."""
+    """Create or update the tool's repo source; return its id if anything changed.
+
+    A tool can have more repositories than the one in the list.  Those that an
+    admin added are never changed here; the audit log tells which ones they are.
+    """
+    by_admin = sa.exists().where(
+        t_audit_log.c.action == "source.created",
+        t_audit_log.c.target == sa.func.concat("source:", sa.cast(t_sources.c.id, sa.Text)),
+    )
     existing = await conn.execute(
-        sa.select(t_sources.c.id, t_sources.c.locator)
+        sa.select(t_sources.c.id, t_sources.c.locator, by_admin.label("by_admin"))
         .where(
             t_sources.c.tool_id == tool_id,
             t_sources.c.kind == "github_repo",
         )
-        .limit(1)
+        .order_by(t_sources.c.created_at, t_sources.c.id)
     )
-    source = existing.mappings().fetchone()
+    sources = existing.mappings().all()
+    same_repo = [s for s in sources if (s["locator"] or {}).get("repo", "").lower() == repo.lower()]
+    if any(s["by_admin"] for s in same_repo):
+        return None  # the admin linked this repository already, with a branch of their choice
+    source = next(iter(same_repo or [s for s in sources if not s["by_admin"]]), None)
     if source is not None:
         old = dict(source["locator"] or {})
         new = {**old, "repo": repo, "branch": branch or old.get("branch") or "main"}

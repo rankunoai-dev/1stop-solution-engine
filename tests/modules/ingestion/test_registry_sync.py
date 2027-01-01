@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from src.core.errors import ConfigurationError, IntegrationError
 from src.integrations.gdrive.client import XLSX_MIME, DriveFile
 from src.integrations.gdrive.registry import parse_registry_csv, slugify_tool_name, xlsx_to_csv
+from src.modules.api.routes_admin_sync import _add_source
 from src.modules.ingestion.registry_sync import (
     REGISTRY_SYNC_KIND,
     _handle_registry_sync,
@@ -25,7 +26,7 @@ from src.modules.ingestion.registry_sync import (
     sync_registry_csv,
 )
 from src.modules.platform import jobs
-from src.modules.platform.tables import t_jobs, t_sources, t_spaces, t_tools
+from src.modules.platform.tables import t_jobs, t_sources, t_spaces, t_tools, t_users
 
 _MODULE = "src.modules.ingestion.registry_sync"
 
@@ -204,6 +205,73 @@ async def test_second_sync_updates_the_tool_and_keeps_blank_cells(
     ).one()
     assert source.locator == {"repo": "org/zeta2", "branch": "dev"}
     assert source.last_revision is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("admin_first", [True, False])
+async def test_import_never_changes_a_repository_that_an_admin_added(
+    db_conn: AsyncConnection, admin_first: bool
+) -> None:
+    """Review of 1 Jan 2027: the import could overwrite the second repository of a tool."""
+    space_id = (
+        await db_conn.execute(
+            sa.insert(t_spaces)
+            .values(slug=f"s-{uuid.uuid4().hex}", name="S")
+            .returning(t_spaces.c.id)
+        )
+    ).scalar_one()
+    registry_id = (
+        await db_conn.execute(
+            sa.insert(t_sources)
+            .values(space_id=space_id, kind="drive_registry")
+            .returning(t_sources.c.id)
+        )
+    ).scalar_one()
+    admin_id = (
+        await db_conn.execute(
+            sa.insert(t_users)
+            .values(email=f"{uuid.uuid4()}@example.com", role="admin", is_active=True)
+            .returning(t_users.c.id)
+        )
+    ).scalar_one()
+
+    async def _import(repo: str) -> list[uuid.UUID]:
+        csv = f"name,repo\nTwo Repos,{repo}\n"
+        return (await sync_registry_csv(db_conn, space_id, registry_id, csv)).changed_sources
+
+    async def _repos() -> dict[str, str]:
+        rows = await db_conn.execute(
+            sa.select(t_sources.c.locator).where(t_sources.c.tool_id == tool["id"])
+        )
+        return {row.locator["repo"]: row.locator["branch"] for row in rows}
+
+    await _import("" if admin_first else "org/main")
+    tool = (
+        (await db_conn.execute(sa.select(t_tools).where(t_tools.c.slug == "two-repos")))
+        .mappings()
+        .one()
+    )
+    docs = {"repo": "org/docs", "branch": "stable"}
+    assert await _add_source(db_conn, tool, "github_repo", docs, admin_id) is not None
+    assert len(await _import("org/main")) == (1 if admin_first else 0)
+
+    # A sync stamps the row of the main repository, which moves it behind the other one.
+    await db_conn.execute(
+        sa.update(t_sources)
+        .where(t_sources.c.locator["repo"].astext == "org/main")
+        .values(last_revision="abc")
+    )
+    await db_conn.execute(sa.text("ANALYZE onestop.sources"))
+    assert await _import("org/main") == []
+    assert await _repos() == {"org/main": "main", "org/docs": "stable"}
+
+    # A new address in the list changes only the repository that came from the list.
+    assert len(await _import("org/renamed")) == 1
+    assert await _repos() == {"org/renamed": "main", "org/docs": "stable"}
+
+    # The list now names the repository that the admin linked already.
+    assert await _import("Org/Docs") == []
+    assert await _repos() == {"org/renamed": "main", "org/docs": "stable"}
 
 
 @pytest.mark.integration
