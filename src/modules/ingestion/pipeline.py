@@ -80,7 +80,7 @@ MAX_PARALLEL_READS = 8
 # Raise this when the text or the chunks of an unchanged file would come out
 # differently, or when files must be scanned for secrets again: every file is
 # then read once more.
-_INDEX_FORMAT = "1"
+_INDEX_FORMAT = "2"
 
 
 # ---------------------------------------------------------------------------

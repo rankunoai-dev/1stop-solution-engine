@@ -6,7 +6,10 @@ mid-block.
 
 from __future__ import annotations
 
+import json
+
 import pytest
+import yaml
 
 from src.modules.ingestion.chunker import DEFAULT_MAX_TOKENS, Chunk, chunk_document
 from src.modules.ingestion.doc_types import DocType
@@ -334,6 +337,23 @@ def test_openapi_no_paths_section():
     spec = "openapi: '3.0.0'\ninfo:\n  title: Empty\n  version: '1'\n"
     chunks = chunk_document(spec, DocType.API_SPEC, max_tokens=200, overlap_tokens=0)
     assert len(chunks) >= 1
+
+
+@pytest.mark.parametrize("indent", [2, None])
+def test_openapi_json_gives_the_same_chunks_as_yaml(indent: int | None) -> None:
+    spec = yaml.safe_load(_SAMPLE_OPENAPI)
+    as_yaml = chunk_document(yaml.safe_dump(spec, sort_keys=False), DocType.API_SPEC)
+    as_json = chunk_document(json.dumps(spec, indent=indent), DocType.API_SPEC)
+    assert as_json == as_yaml
+    headings = [c.heading_path for c in as_json]
+    assert ("GET /health",) in headings
+    assert ("POST /auth/request-code",) in headings
+
+
+@pytest.mark.parametrize("text", ['{"openapi": "3.0.0", "paths": {', "Our API has one address."])
+def test_openapi_in_an_unknown_shape_is_still_searchable(text: str) -> None:
+    chunks = chunk_document(text, DocType.API_SPEC)
+    assert text in " ".join(c.text for c in chunks)
 
 
 # ---------------------------------------------------------------------------

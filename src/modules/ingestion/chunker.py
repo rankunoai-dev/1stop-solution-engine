@@ -14,7 +14,8 @@ Three splitting strategies are supported, selected by ``DocType``:
 * **OpenAPI** (``api_spec``): one chunk per operation (``operationId`` +
   summary + parameters + response codes) extracted with a lightweight YAML
   scanner.  The spec preamble (``info``, ``servers``, ``components/schemas``)
-  becomes a separate introductory chunk.
+  becomes a separate introductory chunk.  A JSON spec is turned into YAML first,
+  and a file in any other shape is split like Markdown, so it is never left out.
 
 Each returned ``Chunk`` carries:
   * ``text`` — the text content (heading prefix + body)
@@ -29,9 +30,12 @@ the pipeline; the heuristic is accurate enough for the split decisions here.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+
+import yaml
 
 from src.modules.ingestion.doc_types import DocType
 
@@ -89,7 +93,9 @@ def chunk_document(
         return []
 
     if doc_type == DocType.API_SPEC:
-        raw = _split_openapi(content, max_tokens)
+        raw = _split_openapi(_json_to_yaml(content), max_tokens)
+        if not raw:
+            raw = _split_markdown(content, max_tokens)
     elif doc_type == DocType.ADR:
         raw = _split_adr(content, max_tokens)
     else:
@@ -260,6 +266,17 @@ _HTTP_METHODS: frozenset[str] = frozenset(
 
 # YAML key at indentation level 2 (path entry) or 4 (operation)
 _YAML_KEY_RE: re.Pattern[str] = re.compile(r"^( *)(\S[^:]*?):\s*$", re.MULTILINE)
+
+
+def _json_to_yaml(content: str) -> str:
+    """Return a JSON spec as YAML in the layout the splitter reads; keep other text as it is."""
+    if not content.lstrip("\ufeff \t\r\n").startswith("{"):
+        return content
+    try:
+        spec = json.loads(content.lstrip("\ufeff"))
+    except (ValueError, RecursionError):
+        return content
+    return str(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True, width=1000))
 
 
 def _split_openapi(
