@@ -1,7 +1,8 @@
 """Housekeeping job handler (D-23, R-25).
 
 Runs daily (seeded in migration 0001):
-  - Nullifies message content older than 180 days (content retention D-23).
+  - Nullifies message content older than 180 days (content retention D-23), and
+    what the agent saved with it: plans, prompts, activity and failures.
   - The query itself keeps the Supabase project alive (R-25).
 """
 
@@ -42,10 +43,10 @@ async def _handle_housekeeping(job: jobs.ClaimedJob) -> None:
         msg_result = await conn.execute(
             sa.update(t_messages)
             .where(
-                t_messages.c.content.is_not(None),
+                sa.or_(t_messages.c.content.is_not(None), t_messages.c.details.is_not(None)),
                 t_messages.c.created_at < cutoff,
             )
-            .values(content=None)
+            .values(content=None, details=sa.null())
         )
         fb_result = await conn.execute(
             sa.update(t_feedback)

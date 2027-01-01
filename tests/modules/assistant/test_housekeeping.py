@@ -169,6 +169,51 @@ class TestHousekeepingNullifiesOldContent:
         )
         assert result.scalar_one_or_none() is None
 
+    @pytest.mark.parametrize("content", ["old plan", None])
+    async def test_old_plans_are_removed_and_recent_ones_kept(
+        self, db_conn: AsyncConnection, monkeypatch: pytest.MonkeyPatch, content: str | None
+    ) -> None:
+        """What the agent saved with a message goes too, also if the text is gone already."""
+        from contextlib import asynccontextmanager  # noqa: PLC0415
+
+        import src.modules.assistant.housekeeping as hk_module  # noqa: PLC0415
+
+        space_id = await _create_space(db_conn, slug=f"hk3-{uuid.uuid4()}")
+        user_id = await _create_user(db_conn, f"hk-plans-{uuid.uuid4()}@test.com")
+        conv_id = await _create_conversation(db_conn, space_id, user_id)
+        now = datetime.now(UTC)
+        old = await _insert_message(
+            db_conn, conv_id, content, now - timedelta(days=CONTENT_RETENTION_DAYS + 1)
+        )
+        recent = await _insert_message(
+            db_conn, conv_id, "new plan", now - timedelta(days=CONTENT_RETENTION_DAYS - 1)
+        )
+        details = {"plans": [{"goal": "A private plan"}]}
+        await db_conn.execute(
+            sa.update(t_messages).where(t_messages.c.id.in_([old, recent])).values(details=details)
+        )
+
+        @asynccontextmanager
+        async def _fake_tx():  # type: ignore[no-untyped-def]
+            yield db_conn
+
+        monkeypatch.setattr(hk_module, "transaction", _fake_tx)
+        await hk_module._handle_housekeeping(
+            jobs.ClaimedJob(
+                id=uuid.uuid4(), kind=HOUSEKEEPING_KIND, payload={}, attempts=1, max_attempts=3
+            )
+        )
+
+        rows = await db_conn.execute(
+            sa.select(t_messages.c.id, t_messages.c.content, t_messages.c.details).where(
+                t_messages.c.id.in_([old, recent])
+            )
+        )
+        assert {row.id: (row.content, row.details) for row in rows} == {
+            old: (None, None),
+            recent: ("new plan", details),
+        }
+
     async def test_recent_message_content_is_kept(self, db_conn: AsyncConnection) -> None:
         """Messages younger than CONTENT_RETENTION_DAYS keep their content."""
         from src.modules.assistant.housekeeping import _handle_housekeeping  # noqa: PLC0415
